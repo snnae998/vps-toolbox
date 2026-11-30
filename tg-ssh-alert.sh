@@ -40,10 +40,19 @@ MSG="🔐 SSH 登录提醒
 用户：${USER}
 来源 IP：${FROM}
 时间：${TIME}"
-# 脱离 PAM 会话异步发送，超时 10 秒；失败静默，绝不影响登录
-setsid curl -s --max-time 10 -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendMessage" \
-  --data-urlencode "chat_id=${CHAT_ID}" \
-  --data-urlencode "text=${MSG}" >/dev/null 2>&1 &
+# 脱离 PAM 会话异步发送，超时 10 秒；失败静默，绝不影响登录。
+# 批量登录时多台机器同时发消息会撞 TG 限流（429），所以发前随机延迟 0-2 秒
+# 把 burst 摊开，失败再重试 3 次（退避 2/4 秒），丢了的消息能补回来。
+export BOT_TOKEN CHAT_ID MSG
+setsid bash -c '
+  sleep $((RANDOM % 3))
+  for i in 1 2 3; do
+    curl -s --max-time 10 -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendMessage" \
+      --data-urlencode "chat_id=${CHAT_ID}" \
+      --data-urlencode "text=${MSG}" >/dev/null 2>&1 && break
+    sleep $((i * 2))
+  done
+' >/dev/null 2>&1 &
 exit 0
 NOTIFIER_EOF
   chmod 755 "$NOTIFIER"
@@ -113,6 +122,22 @@ do_uninstall() {
   rm -f "$NOTIFIER" "$CONF"
   echo "✅ 已卸载（PAM 钩子、通知脚本、配置都删了）。"
 }
+
+# --- 只更新通知脚本（给已装好的机器批量下发，不碰配置和 PAM）---
+# 用法：bash tg-ssh-alert.sh --update-notifier
+if [ "${1:-}" = "--update-notifier" ]; then
+  if [ "${EUID:-$(id -u)}" -ne 0 ]; then
+    echo "请用 root 跑这个脚本。"
+    exit 1
+  fi
+  if ! is_installed; then
+    echo "❌ 这台还没装过，先正常安装一次。"
+    exit 1
+  fi
+  install_notifier
+  echo "✅ 通知脚本已更新（重试 + 随机延迟），配置和 PAM 钩子没动。"
+  exit 0
+fi
 
 # --- 主流程 ---
 if [ "${EUID:-$(id -u)}" -ne 0 ]; then
