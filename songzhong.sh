@@ -2,8 +2,6 @@
 # 一键检测送中：双信号查 Google 对本机出口 IP 的地区判定
 #   信号一 YouTube（与 xykt IPQuality 同一口径）：premium 页是否跳 google.cn
 #   信号二 Google Play 商店首页显示的判定国家（申诉表 9308722 修的就是它）
-#   信号三 Meta（Instagram 首页 SSR 的 PolarisSiteData.country_code，
-#          借鉴 meta-locate.sh；Meta 与 Google 是两套地理库，判定常不一致）
 # 双通道对照（借鉴 google-locate.sh 的 DoH 直连思路）：
 #   本地路走系统 DNS；直连路用 DoH 拿 Google 官方解析、钉 IP 直连。
 #   两路地区不一致 = 本地 DNS 被改写（DNS 解锁 / fake-ip / 商家劫持），
@@ -14,6 +12,21 @@ COOKIE='YSC=BiCUU3-5Gdk; CONSENT=YES+cb.20220301-11-p0.en+FX+700; GPS=1; VISITOR
 URL='https://www.youtube.com/premium'
 UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 
+fetch_yt() {
+    local stack="$1"; shift
+    curl -"$stack" -sL --max-time 15 "$@" "$URL" -b "$COOKIE" -H "user-agent: $UA" 2>/dev/null
+}
+
+# 判定口径与 xykt/IPQuality 一致：页面含 google.cn 即送中；
+# 地区取 contentRegion 首个出现值（与探针 agent 同口径）
+classify() {
+    local body="$1"
+    case "$body" in
+        *google.cn*) echo "CN"; return ;;
+    esac
+    printf '%s' "$body" | grep -o '"contentRegion":"[A-Z][A-Z]"' | head -1 | cut -d'"' -f4
+}
+
 play_country() {
     local stack="$1"
     curl -"$stack" -sL --max-time 15 'https://play.google.com/' \
@@ -21,54 +34,19 @@ play_country() {
         | grep -o 'class="yVZQTb">[^<(]*' | head -1 | sed 's/.*>//' | sed 's/[[:space:]]*$//'
 }
 
-# Meta 判定：IG 首页 SSR 的 country_code（边缘节点按出口 IP 写入）。
-# 输出地区码 / "429"（被 Meta 限流）/ 空（取不到）。
-meta_country() {
-    local stack="$1" out code body
-    out=$(curl -"$stack" -sL --max-time 15 -w $'\n%{http_code}' \
-        -H "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" \
-        -H "Accept-Language: en-US,en;q=0.9" \
-        -H 'sec-fetch-dest: document' -H 'sec-fetch-mode: navigate' \
-        -H 'sec-fetch-site: none' -H 'upgrade-insecure-requests: 1' \
-        -A 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36' \
-        'https://www.instagram.com/' 2>/dev/null)
-    code=$(printf '%s' "$out" | tail -1)
-    if [ "$code" = "429" ]; then echo "429"; return; fi
-    body=$(printf '%s' "$out" | sed '$d')
-    printf '%s' "$body" | grep -o '"country_code":"[A-Za-z][A-Za-z]"' | tail -1 | cut -d'"' -f4
-}
-
-# classify <body> → 输出 "CN" 或地区码或空（与 agent 同口径：contentRegion 首个）
-classify() {
-    local body="$1"
-    if printf '%s' "$body" | grep -q 'www.google.cn'; then
-        echo "CN"
-    else
-        printf '%s' "$body" | grep -o '"contentRegion":"[A-Z]*"' | head -1 | cut -d'"' -f4
-    fi
-}
-
-fetch_yt() { # fetch_yt <stack> [curl 额外参数...]
-    local stack="$1"; shift
-    curl -"$stack" -sSL --max-time 12 -H "Accept-Language: en" -b "$COOKIE" "$@" "$URL" 2>/dev/null
-}
-
-# DoH 取 www.youtube.com 官方解析（每行一个 IP）；1.1.1.1 优先，dns.google 兜底
+# DoH 拿 www.youtube.com 的官方解析 IP 集（1.1.1.1 → dns.google）
 doh_ips() {
-    local stack="$1" typ ep out ips
-    [ "$stack" = "6" ] && typ="AAAA" || typ="A"
-    for ep in "https://1.1.1.1/dns-query" "https://dns.google/resolve"; do
-        out=$(curl -"$stack" -s --max-time 8 -H 'accept: application/dns-json' \
-            "${ep}?name=www.youtube.com&type=${typ}" 2>/dev/null)
-        [ -z "$out" ] && continue
-        ips=$(printf '%s' "$out" | grep -o '"data": *"[0-9a-fA-F.:]*"' \
-            | sed 's/.*"\([0-9a-fA-F.:]*\)"$/\1/')
-        if [ -n "$ips" ]; then printf '%s\n' "$ips"; return 0; fi
-    done
-    return 1
+    local stack="$1" type out
+    [ "$stack" = "6" ] && type="AAAA" || type="A"
+    out=$(curl -s --max-time 10 "https://1.1.1.1/dns-query?name=www.youtube.com&type=$type" -H 'accept: application/dns-json' 2>/dev/null \
+        | grep -o '"data":"[^"]*"' | cut -d'"' -f4 | grep -E '^[0-9a-fA-F:.]+$')
+    if [ -z "$out" ]; then
+        out=$(curl -s --max-time 10 "https://dns.google/resolve?name=www.youtube.com&type=$type" 2>/dev/null \
+            | grep -o '"data":"[^"]*"' | cut -d'"' -f4 | grep -E '^[0-9a-fA-F:.]+$')
+    fi
+    printf '%s' "$out"
 }
 
-# 直连路：curl --doh-url 整链走 DoH；失败退回 DoH 解析 + --resolve 钉 IP
 fetch_yt_direct() {
     local stack="$1" body real_ip
     body=$(fetch_yt "$stack" --doh-url "https://1.1.1.1/dns-query")
@@ -127,7 +105,7 @@ mask_ip() {
 
 check_stack() {
     local stack="$1" label="$2" ip="$3"
-    local body region play meta yt_cn=0
+    local body region play yt_cn=0
     echo
     printf '    [%s]     %s\n' "$label" "$(mask_ip "$ip")"
     body=$(fetch_yt "$stack")
@@ -136,21 +114,16 @@ check_stack() {
         return
     fi
     play=$(play_country "$stack")
-    meta=$(meta_country "$stack")
     region=$(classify "$body")
     [ "$region" = "CN" ] && yt_cn=1
 
-    # 判定行：三信号独立判定。送中 = 该信号判 CN/China；正常数按
+    # 判定行：双信号独立判定。送中 = 该信号判 CN/China；正常数按
     # 「未送中且与基准地区一致」计（基准取 YouTube 地区，Play 用
     # 国家名映射比对）。取不到/限流的信号不进分母、单独注明。
     local C_G="" C_Y="" C_R="" C_N=""
     if [ -t 1 ]; then C_G=$'\033[32m'; C_Y=$'\033[33m'; C_R=$'\033[31m'; C_N=$'\033[0m'; fi
-    # 基准地区取第一个非 CN 的判定（YouTube 优先）；全 CN 时基准即 CN
-    local expected=""
-    if [ -n "$region" ] && [ "$region" != "CN" ]; then expected="$region"
-    elif [ -n "$meta" ] && [ "$meta" != "429" ] && [ "$meta" != "CN" ]; then expected="$meta"
-    elif [ -n "$region" ]; then expected="$region"
-    elif [ -n "$meta" ] && [ "$meta" != "429" ]; then expected="$meta"; fi
+    # 基准地区取 YouTube 判定（CN 时以 Play 是否中国为准绳对照）
+    local expected="${region:-}"
     local play_name=""
     case "$expected" in
         US) play_name="United States" ;; HK) play_name="Hong Kong" ;;
@@ -170,14 +143,8 @@ check_stack() {
     if [ -n "$play" ]; then
         total=$((total+1))
         if [ "$play" = "China" ]; then cn_list="${cn_list}Play、";
-        elif [ -z "$play_name" ] || [ "$play" = "$play_name" ]; then ok=$((ok+1)); fi
+        elif [ "$expected" = "CN" ] || [ -z "$play_name" ] || [ "$play" = "$play_name" ]; then ok=$((ok+1)); fi
     else miss="${miss}Play 取不到、"; fi
-    # Meta
-    if [ "$meta" = "429" ]; then miss="${miss}Meta 限流、"
-    elif [ -n "$meta" ]; then
-        total=$((total+1))
-        if [ "$meta" = "CN" ]; then cn_list="${cn_list}Meta、"; elif [ "$meta" = "$expected" ]; then ok=$((ok+1)); fi
-    else miss="${miss}Meta 取不到、"; fi
     cn_list=$(printf '%s' "$cn_list" | sed 's/、$//')
     miss=$(printf '%s' "$miss" | sed 's/、$//')
     local cn_count=0
@@ -192,19 +159,16 @@ check_stack() {
     elif [ "$total" -gt 0 ]; then
         verdict="未送中 · 地区不一致（${ok}/${total} 匹配 ${expected:-未知}）"; vcolor="$C_Y"
     else
-        verdict="三信号均未取到，无法判定"; vcolor="$C_Y"
+        verdict="双信号均未取到，无法判定"; vcolor="$C_Y"
     fi
     [ -n "$miss" ] && verdict="${verdict}（${miss}）"
     printf '      判定     %s%s%s\n' "$vcolor" "$verdict" "$C_N"
 
-    # 信号行：三信号原样并列，判 CN 的标 (送中)
-    local yt_s play_s meta_s
+    # 信号行：双信号原样并列，判 CN 的标 (送中)
+    local yt_s play_s
     yt_s="${region:-未知}"; [ "$region" = "CN" ] && yt_s="CN ${C_R}(送中)${C_N}"
     play_s="${play:-取不到}"; [ "$play" = "China" ] && play_s="China ${C_R}(送中)${C_N}"
-    if [ "$meta" = "429" ]; then meta_s="限流(429)"
-    elif [ "$meta" = "CN" ]; then meta_s="CN ${C_R}(送中)${C_N}"
-    else meta_s="${meta:-取不到}"; fi
-    printf '      信号     YouTube: %s  /  Play: %s  /  Meta: %s\n' "$yt_s" "$play_s" "$meta_s"
+    printf '      信号     YouTube: %s  /  Play: %s\n' "$yt_s" "$play_s"
 
     # ---- 直连对照（DoH 绕开本地 DNS）----
     local d_body d_region local_ip rewritten=0
@@ -235,7 +199,7 @@ check_stack() {
     fi
 }
 
-echo "◆ 出口地区判定（YouTube · Play · Meta · DoH 直连对照）"
+echo "◆ 出口地区判定（YouTube · Play · DoH 直连对照）"
 
 IP4=$(curl -4 -s --max-time 5 https://api4.ipify.org 2>/dev/null)
 if [ -n "$IP4" ]; then
