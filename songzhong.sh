@@ -2,6 +2,10 @@
 # 一键检测送中：双信号查 Google 对本机出口 IP 的地区判定
 #   信号一 YouTube（与 xykt IPQuality 同一口径）：premium 页是否跳 google.cn
 #   信号二 Google Play 商店首页显示的判定国家（申诉表 9308722 修的就是它）
+# 双通道对照（借鉴 google-locate.sh 的 DoH 直连思路）：
+#   本地路走系统 DNS；直连路用 DoH 拿 Google 官方解析、钉 IP 直连。
+#   两路地区不一致 = 本地 DNS 被改写（DNS 解锁 / fake-ip / 商家劫持），
+#   本地路测到的是假地区，真判定以直连路为准。
 # 用法：bash songzhong.sh        或        bash <(curl -sL <脚本地址>)
 
 COOKIE='YSC=BiCUU3-5Gdk; CONSENT=YES+cb.20220301-11-p0.en+FX+700; GPS=1; VISITOR_INFO1_LIVE=4VwPMkB7W5A; PREF=tz=Asia.Shanghai; _gcl_au=1.1.1809531354.1646633279'
@@ -15,20 +19,89 @@ play_country() {
         | grep -o 'class="yVZQTb">[^<(]*' | head -1 | sed 's/.*>//' | sed 's/[[:space:]]*$//'
 }
 
+# classify <body> → 输出 "CN" 或地区码或空（与 agent 同口径：contentRegion 首个）
+classify() {
+    local body="$1"
+    if printf '%s' "$body" | grep -q 'www.google.cn'; then
+        echo "CN"
+    else
+        printf '%s' "$body" | grep -o '"contentRegion":"[A-Z]*"' | head -1 | cut -d'"' -f4
+    fi
+}
+
+fetch_yt() { # fetch_yt <stack> [curl 额外参数...]
+    local stack="$1"; shift
+    curl -"$stack" -sSL --max-time 12 -H "Accept-Language: en" -b "$COOKIE" "$@" "$URL" 2>/dev/null
+}
+
+# DoH 取 www.youtube.com 官方解析（每行一个 IP）；1.1.1.1 优先，dns.google 兜底
+doh_ips() {
+    local stack="$1" typ ep out ips
+    [ "$stack" = "6" ] && typ="AAAA" || typ="A"
+    for ep in "https://1.1.1.1/dns-query" "https://dns.google/resolve"; do
+        out=$(curl -"$stack" -s --max-time 8 -H 'accept: application/dns-json' \
+            "${ep}?name=www.youtube.com&type=${typ}" 2>/dev/null)
+        [ -z "$out" ] && continue
+        ips=$(printf '%s' "$out" | grep -o '"data": *"[0-9a-fA-F.:]*"' \
+            | sed 's/.*"\([0-9a-fA-F.:]*\)"$/\1/')
+        if [ -n "$ips" ]; then printf '%s\n' "$ips"; return 0; fi
+    done
+    return 1
+}
+
+# 直连路：curl --doh-url 整链走 DoH；失败退回 DoH 解析 + --resolve 钉 IP
+fetch_yt_direct() {
+    local stack="$1" body real_ip
+    body=$(fetch_yt "$stack" --doh-url "https://1.1.1.1/dns-query")
+    if [ -z "$body" ]; then
+        body=$(fetch_yt "$stack" --doh-url "https://dns.google/resolve")
+    fi
+    if [ -z "$body" ]; then
+        real_ip=$(doh_ips "$stack" | head -1)
+        [ -n "$real_ip" ] && body=$(fetch_yt "$stack" --resolve "www.youtube.com:443:${real_ip}")
+    fi
+    printf '%s' "$body"
+}
+
+# 本地解析 www.youtube.com（dig → nslookup → getent）
+resolve_local() {
+    local stack="$1" host="${2:-www.youtube.com}" out=""
+    if command -v dig >/dev/null 2>&1; then
+        out=$(dig +short "-$stack" "$host" "$([ "$stack" = "6" ] && echo AAAA || echo A)" 2>/dev/null \
+            | grep -E '^[0-9a-fA-F:.]+$' | head -1)
+    fi
+    if [ -z "$out" ] && command -v nslookup >/dev/null 2>&1; then
+        out=$(nslookup "-type=$([ "$stack" = "6" ] && echo AAAA || echo A)" "$host" 2>/dev/null \
+            | awk '/^Address: /{print $2}' | grep -E '^[0-9a-fA-F:.]+$' | head -1)
+    fi
+    if [ -z "$out" ] && command -v getent >/dev/null 2>&1; then
+        out=$(getent ahosts "$host" 2>/dev/null | awk '{print $1}' | grep -E '^[0-9a-fA-F:.]+$' \
+            | { if [ "$stack" = "6" ]; then grep ':'; else grep -v ':'; fi; } | head -1)
+    fi
+    printf '%s' "$out"
+}
+
+is_private_ip() {
+    case "$1" in
+        10.*|127.*|0.*|192.168.*|169.254.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|100.6[4-9].*|100.[7-9][0-9].*|100.1[01][0-9].*|100.12[0-7].*|198.1[89].*|::1|fe80:*|fc*|fd*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 check_stack() {
     local stack="$1" label="$2" ip="$3"
     local body region play yt_cn=0
-    body=$(curl -"$stack" -sSL --max-time 10 -H "Accept-Language: en" -b "$COOKIE" "$URL" 2>/dev/null)
+    body=$(fetch_yt "$stack")
     if [ -z "$body" ]; then
         echo "$label 出口 $ip ：无法打开 YouTube 页面（不通或超时），无法判定"
         return
     fi
     play=$(play_country "$stack")
-    if printf '%s' "$body" | grep -q 'www.google.cn'; then
+    region=$(classify "$body")
+    if [ "$region" = "CN" ]; then
         yt_cn=1
         printf '%s 出口 %s ：🚨 送中（YouTube 判定为中国 CN）' "$label" "$ip"
     else
-        region=$(printf '%s' "$body" | grep -o '"contentRegion":"[A-Z]*"' | head -1 | cut -d'"' -f4)
         printf '%s 出口 %s ：✅ 未送中（YouTube 判定地区：%s）' "$label" "$ip" "${region:-未知}"
     fi
     if [ -n "$play" ]; then
@@ -43,9 +116,38 @@ check_stack() {
         printf '｜Play 判定：取不到'
     fi
     echo
+
+    # ---- 直连对照（DoH 绕开本地 DNS）----
+    local d_body d_region local_ip doh_set rewritten=0
+    d_body=$(fetch_yt_direct "$stack")
+    if [ -z "$d_body" ]; then
+        echo "　直连对照：DoH 直连不通，无法对照（本地结果仅供参考）"
+        return
+    fi
+    d_region=$(classify "$d_body")
+    local_ip=$(resolve_local "$stack")
+    doh_set=$(doh_ips "$stack")
+    # 改写判定只认硬证据：解析到私网/fake-ip 段、通配符应答。
+    # 「本地 IP 不在 DoH 解析集」不单独算——Google anycast 各地返回不同
+    # PoP IP，本地解析拿到集外公网 IP 是正常现象；真改写必然伴随两路
+    # 地区不一致，由上面的地区对照兜住。
+    if [ -n "$local_ip" ] && is_private_ip "$local_ip"; then
+        rewritten=1
+    fi
+    if [ -n "$(resolve_local "$stack" "test$RANDOM$RANDOM.www.youtube.com")" ]; then
+        rewritten=1
+    fi
+
+    if [ -n "$region" ] && [ -n "$d_region" ] && [ "$region" != "$d_region" ]; then
+        echo "　⚠️ 直连对照：本地 ${region} ≠ 直连 ${d_region} —— 本地 DNS 已改写出口归属（DNS 解锁/fake-ip/劫持），真判定以直连为准：$([ "$d_region" = "CN" ] && echo '🚨 送中' || echo "✅ 未送中（${d_region}）")"
+    elif [ "$rewritten" -eq 1 ]; then
+        echo "　直连对照：两路均为 ${d_region:-未知}；本地解析疑似被改写（fake-ip/通配符），但未改变出口归属"
+    else
+        echo "　直连对照：两路一致（${d_region:-未知}），DNS 未改写"
+    fi
 }
 
-echo "正在检测 Google 对本机出口的地区判定（YouTube + Play 双信号）……"
+echo "正在检测 Google 对本机出口的地区判定（YouTube + Play 双信号 + DoH 直连对照）……"
 
 IP4=$(curl -4 -s --max-time 5 https://api4.ipify.org 2>/dev/null)
 if [ -n "$IP4" ]; then
