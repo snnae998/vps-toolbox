@@ -132,7 +132,7 @@ check_stack() {
     printf '    [%s]     %s\n' "$label" "$(mask_ip "$ip")"
     body=$(fetch_yt "$stack")
     if [ -z "$body" ]; then
-        echo "      状态     ✗ 无法打开 YouTube 页面（不通或超时），无法判定"
+        echo "      判定     无法打开 YouTube 页面（不通或超时），无法判定"
         return
     fi
     play=$(play_country "$stack")
@@ -140,24 +140,71 @@ check_stack() {
     region=$(classify "$body")
     [ "$region" = "CN" ] && yt_cn=1
 
-    # 状态行：以 YouTube 为权威；信号不一致时在状态后点明
-    local status note=""
-    if [ "$yt_cn" -eq 1 ]; then
-        status="🚨 送中（CN）"
-        [ -n "$play" ] && [ "$play" != "China" ] && note=" ⚠️ Play 已非中国"
-        [ -n "$meta" ] && [ "$meta" != "429" ] && [ "$meta" != "CN" ] && note="${note}（Meta 侧非中国）"
+    # 判定行：三信号独立判定。送中 = 该信号判 CN/China；正常数按
+    # 「未送中且与基准地区一致」计（基准取 YouTube 地区，Play 用
+    # 国家名映射比对）。取不到/限流的信号不进分母、单独注明。
+    local C_G="" C_Y="" C_R="" C_N=""
+    if [ -t 1 ]; then C_G=$'\033[32m'; C_Y=$'\033[33m'; C_R=$'\033[31m'; C_N=$'\033[0m'; fi
+    # 基准地区取第一个非 CN 的判定（YouTube 优先）；全 CN 时基准即 CN
+    local expected=""
+    if [ -n "$region" ] && [ "$region" != "CN" ]; then expected="$region"
+    elif [ -n "$meta" ] && [ "$meta" != "429" ] && [ "$meta" != "CN" ]; then expected="$meta"
+    elif [ -n "$region" ]; then expected="$region"
+    elif [ -n "$meta" ] && [ "$meta" != "429" ]; then expected="$meta"; fi
+    local play_name=""
+    case "$expected" in
+        US) play_name="United States" ;; HK) play_name="Hong Kong" ;;
+        CN) play_name="China" ;; SG) play_name="Singapore" ;;
+        JP) play_name="Japan" ;; DE) play_name="Germany" ;;
+        GB) play_name="United Kingdom" ;; TW) play_name="Taiwan" ;;
+        KR) play_name="South Korea" ;; MY) play_name="Malaysia" ;;
+        *) play_name="" ;;
+    esac
+    local ok=0 total=0 cn_list="" miss=""
+    # YouTube
+    if [ -n "$region" ]; then
+        total=$((total+1))
+        if [ "$region" = "CN" ]; then cn_list="${cn_list}YouTube、"; elif [ "$region" = "$expected" ]; then ok=$((ok+1)); fi
+    else miss="${miss}YouTube 取不到、"; fi
+    # Play
+    if [ -n "$play" ]; then
+        total=$((total+1))
+        if [ "$play" = "China" ]; then cn_list="${cn_list}Play、";
+        elif [ -z "$play_name" ] || [ "$play" = "$play_name" ]; then ok=$((ok+1)); fi
+    else miss="${miss}Play 取不到、"; fi
+    # Meta
+    if [ "$meta" = "429" ]; then miss="${miss}Meta 限流、"
+    elif [ -n "$meta" ]; then
+        total=$((total+1))
+        if [ "$meta" = "CN" ]; then cn_list="${cn_list}Meta、"; elif [ "$meta" = "$expected" ]; then ok=$((ok+1)); fi
+    else miss="${miss}Meta 取不到、"; fi
+    cn_list=$(printf '%s' "$cn_list" | sed 's/、$//')
+    miss=$(printf '%s' "$miss" | sed 's/、$//')
+    local cn_count=0
+    [ -n "$cn_list" ] && cn_count=$(printf '%s' "$cn_list" | awk -F'、' '{print NF}')
+    local verdict vcolor
+    if [ "$total" -gt 0 ] && [ "$cn_count" -eq "$total" ]; then
+        verdict="全部送中（CN）"; vcolor="$C_R"
+    elif [ "$cn_count" -gt 0 ]; then
+        verdict="部分送中 · ${ok}/${total} 正常（${expected:-未知}），${cn_list} 判 CN"; vcolor="$C_Y"
+    elif [ "$total" -gt 0 ] && [ "$ok" -eq "$total" ]; then
+        verdict="正常（${expected:-未知}）· ${ok}/${total} 一致"; vcolor="$C_G"
+    elif [ "$total" -gt 0 ]; then
+        verdict="未送中 · 地区不一致（${ok}/${total} 匹配 ${expected:-未知}）"; vcolor="$C_Y"
     else
-        status="✓ 正常（${region:-未知}）"
-        [ "$play" = "China" ] && note=" ⚠️ Play 仍判中国"
-        [ "$meta" = "CN" ] && note="${note} ⚠️ Meta 侧判中国"
+        verdict="三信号均未取到，无法判定"; vcolor="$C_Y"
     fi
-    printf '      状态     %s%s\n' "$status" "$note"
+    [ -n "$miss" ] && verdict="${verdict}（${miss}）"
+    printf '      判定     %s%s%s\n' "$vcolor" "$verdict" "$C_N"
 
-    # 信号行：三信号原样并列
-    local play_s meta_s
-    play_s="${play:-取不到}"
-    if [ "$meta" = "429" ]; then meta_s="限流(429)"; else meta_s="${meta:-取不到}"; fi
-    printf '      信号     YouTube: %s  /  Play: %s  /  Meta: %s\n' "${region:-未知}" "$play_s" "$meta_s"
+    # 信号行：三信号原样并列，判 CN 的标 (送中)
+    local yt_s play_s meta_s
+    yt_s="${region:-未知}"; [ "$region" = "CN" ] && yt_s="CN ${C_R}(送中)${C_N}"
+    play_s="${play:-取不到}"; [ "$play" = "China" ] && play_s="China ${C_R}(送中)${C_N}"
+    if [ "$meta" = "429" ]; then meta_s="限流(429)"
+    elif [ "$meta" = "CN" ]; then meta_s="CN ${C_R}(送中)${C_N}"
+    else meta_s="${meta:-取不到}"; fi
+    printf '      信号     YouTube: %s  /  Play: %s  /  Meta: %s\n' "$yt_s" "$play_s" "$meta_s"
 
     # ---- 直连对照（DoH 绕开本地 DNS）----
     local d_body d_region local_ip rewritten=0
@@ -180,7 +227,7 @@ check_stack() {
     fi
 
     if [ -n "$region" ] && [ -n "$d_region" ] && [ "$region" != "$d_region" ]; then
-        echo "      对照     ⚠️ 本地 ${region} ≠ 直连 ${d_region} · DNS 已改写，真判定以直连为准（$([ "$d_region" = "CN" ] && echo '🚨 送中' || echo "✓ ${d_region}")）"
+        echo "      对照     本地 ${region} ≠ 直连 ${d_region} · DNS 已改写，真判定以直连为准（$([ "$d_region" = "CN" ] && echo '送中' || echo "正常 ${d_region}")）"
     elif [ "$rewritten" -eq 1 ]; then
         echo "      对照     两路一致（${d_region:-未知}）· 本地解析疑似改写（fake-ip/通配符），未改变归属"
     else
