@@ -107,64 +107,71 @@ is_private_ip() {
     esac
 }
 
+# IP 打码：v4 隐藏后两段；v6 保留前两组与末组、中间打码
+mask_ip() {
+    local ip="$1"
+    case "$ip" in
+        *:*)
+            local g1 g2 last
+            g1=$(printf '%s' "$ip" | cut -d: -f1)
+            g2=$(printf '%s' "$ip" | cut -d: -f2)
+            last=$(printf '%s' "$ip" | awk -F: '{print $NF}')
+            [ -z "$last" ] && last="1"
+            printf '%s:%s:xxxx::%s' "$g1" "$g2" "$last"
+            ;;
+        *)
+            printf '%s' "$ip" | awk -F. '{print $1"."$2".xxx.xxx"}'
+            ;;
+    esac
+}
+
 check_stack() {
     local stack="$1" label="$2" ip="$3"
-    local body region play yt_cn=0
+    local body region play meta yt_cn=0
+    echo
+    printf '    [%s]     %s\n' "$label" "$(mask_ip "$ip")"
     body=$(fetch_yt "$stack")
     if [ -z "$body" ]; then
-        echo "$label 出口 $ip ：无法打开 YouTube 页面（不通或超时），无法判定"
+        echo "      状态     ✗ 无法打开 YouTube 页面（不通或超时），无法判定"
         return
     fi
     play=$(play_country "$stack")
-    region=$(classify "$body")
-    if [ "$region" = "CN" ]; then
-        yt_cn=1
-        printf '%s 出口 %s ：🚨 送中（YouTube 判定为中国 CN）' "$label" "$ip"
-    else
-        printf '%s 出口 %s ：✅ 未送中（YouTube 判定地区：%s）' "$label" "$ip" "${region:-未知}"
-    fi
-    if [ -n "$play" ]; then
-        printf '｜Play 判定：%s' "$play"
-        # 两信号不一致：Google 内部判定还没同步，申诉/验收以 Play 为准
-        if [ "$yt_cn" -eq 1 ] && [ "$play" != "China" ]; then
-            printf ' ⚠️ 信号不一致（Play 已非中国）'
-        elif [ "$yt_cn" -eq 0 ] && [ "$play" = "China" ]; then
-            printf ' ⚠️ 信号不一致（Play 仍判中国）'
-        fi
-    else
-        printf '｜Play 判定：取不到'
-    fi
-    local meta
     meta=$(meta_country "$stack")
-    if [ "$meta" = "429" ]; then
-        printf '｜Meta 判定：限流(429)'
-    elif [ -n "$meta" ]; then
-        printf '｜Meta 判定：%s' "$meta"
-        # Meta 与 Google 两套库判定不一致时点明（各自只对自家服务有效）
-        if [ "$yt_cn" -eq 1 ] && [ "$meta" != "CN" ]; then
-            printf '（Meta 侧非中国）'
-        elif [ "$yt_cn" -eq 0 ] && [ "$meta" = "CN" ]; then
-            printf ' ⚠️ Meta 侧判中国'
-        fi
+    region=$(classify "$body")
+    [ "$region" = "CN" ] && yt_cn=1
+
+    # 状态行：以 YouTube 为权威；信号不一致时在状态后点明
+    local status note=""
+    if [ "$yt_cn" -eq 1 ]; then
+        status="🚨 送中（CN）"
+        [ -n "$play" ] && [ "$play" != "China" ] && note=" ⚠️ Play 已非中国"
+        [ -n "$meta" ] && [ "$meta" != "429" ] && [ "$meta" != "CN" ] && note="${note}（Meta 侧非中国）"
     else
-        printf '｜Meta 判定：取不到'
+        status="✓ 正常（${region:-未知}）"
+        [ "$play" = "China" ] && note=" ⚠️ Play 仍判中国"
+        [ "$meta" = "CN" ] && note="${note} ⚠️ Meta 侧判中国"
     fi
-    echo
+    printf '      状态     %s%s\n' "$status" "$note"
+
+    # 信号行：三信号原样并列
+    local play_s meta_s
+    play_s="${play:-取不到}"
+    if [ "$meta" = "429" ]; then meta_s="限流(429)"; else meta_s="${meta:-取不到}"; fi
+    printf '      信号     YouTube: %s  /  Play: %s  /  Meta: %s\n' "${region:-未知}" "$play_s" "$meta_s"
 
     # ---- 直连对照（DoH 绕开本地 DNS）----
-    local d_body d_region local_ip doh_set rewritten=0
+    local d_body d_region local_ip rewritten=0
     d_body=$(fetch_yt_direct "$stack")
     if [ -z "$d_body" ]; then
-        echo "　直连对照：DoH 直连不通，无法对照（本地结果仅供参考）"
+        echo "      对照     DoH 直连不通，无法对照（本地结果仅供参考）"
         return
     fi
     d_region=$(classify "$d_body")
     local_ip=$(resolve_local "$stack")
-    doh_set=$(doh_ips "$stack")
     # 改写判定只认硬证据：解析到私网/fake-ip 段、通配符应答。
     # 「本地 IP 不在 DoH 解析集」不单独算——Google anycast 各地返回不同
     # PoP IP，本地解析拿到集外公网 IP 是正常现象；真改写必然伴随两路
-    # 地区不一致，由上面的地区对照兜住。
+    # 地区不一致，由下面的地区对照兜住。
     if [ -n "$local_ip" ] && is_private_ip "$local_ip"; then
         rewritten=1
     fi
@@ -173,26 +180,29 @@ check_stack() {
     fi
 
     if [ -n "$region" ] && [ -n "$d_region" ] && [ "$region" != "$d_region" ]; then
-        echo "　⚠️ 直连对照：本地 ${region} ≠ 直连 ${d_region} —— 本地 DNS 已改写出口归属（DNS 解锁/fake-ip/劫持），真判定以直连为准：$([ "$d_region" = "CN" ] && echo '🚨 送中' || echo "✅ 未送中（${d_region}）")"
+        echo "      对照     ⚠️ 本地 ${region} ≠ 直连 ${d_region} · DNS 已改写，真判定以直连为准（$([ "$d_region" = "CN" ] && echo '🚨 送中' || echo "✓ ${d_region}")）"
     elif [ "$rewritten" -eq 1 ]; then
-        echo "　直连对照：两路均为 ${d_region:-未知}；本地解析疑似被改写（fake-ip/通配符），但未改变出口归属"
+        echo "      对照     两路一致（${d_region:-未知}）· 本地解析疑似改写（fake-ip/通配符），未改变归属"
     else
-        echo "　直连对照：两路一致（${d_region:-未知}），DNS 未改写"
+        echo "      对照     两路一致（${d_region:-未知}） · DNS 未改写"
     fi
 }
 
-echo "正在检测各平台对本机出口的地区判定（YouTube + Play + Meta 三信号 + DoH 直连对照）……"
+echo "◆ 出口地区判定（YouTube · Play · Meta · DoH 直连对照）"
 
 IP4=$(curl -4 -s --max-time 5 https://api4.ipify.org 2>/dev/null)
 if [ -n "$IP4" ]; then
     check_stack 4 "IPv4" "$IP4"
 else
-    echo "IPv4：无 IPv4 出口，跳过"
+    echo
+    echo "    [IPv4]     无 IPv4 出口，跳过"
 fi
 
 IP6=$(curl -6 -s --max-time 5 https://api64.ipify.org 2>/dev/null)
 if [ -n "$IP6" ]; then
     check_stack 6 "IPv6" "$IP6"
 else
-    echo "IPv6：无 IPv6 出口，跳过"
+    echo
+    echo "    [IPv6]     无 IPv6 出口，跳过"
 fi
+echo
