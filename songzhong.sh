@@ -2,6 +2,8 @@
 # 一键检测送中：双信号查 Google 对本机出口 IP 的地区判定
 #   信号一 YouTube（与 xykt IPQuality 同一口径）：premium 页是否跳 google.cn
 #   信号二 Google Play 商店首页显示的判定国家（申诉表 9308722 修的就是它）
+#   信号三 Meta（Instagram 首页 SSR 的 PolarisSiteData.country_code，
+#          借鉴 meta-locate.sh；Meta 与 Google 是两套地理库，判定常不一致）
 # 双通道对照（借鉴 google-locate.sh 的 DoH 直连思路）：
 #   本地路走系统 DNS；直连路用 DoH 拿 Google 官方解析、钉 IP 直连。
 #   两路地区不一致 = 本地 DNS 被改写（DNS 解锁 / fake-ip / 商家劫持），
@@ -17,6 +19,23 @@ play_country() {
     curl -"$stack" -sL --max-time 15 'https://play.google.com/' \
         -H 'accept-language: en-US;q=0.9' -H "user-agent: $UA" 2>/dev/null \
         | grep -o 'class="yVZQTb">[^<(]*' | head -1 | sed 's/.*>//' | sed 's/[[:space:]]*$//'
+}
+
+# Meta 判定：IG 首页 SSR 的 country_code（边缘节点按出口 IP 写入）。
+# 输出地区码 / "429"（被 Meta 限流）/ 空（取不到）。
+meta_country() {
+    local stack="$1" out code body
+    out=$(curl -"$stack" -sL --max-time 15 -w $'\n%{http_code}' \
+        -H "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" \
+        -H "Accept-Language: en-US,en;q=0.9" \
+        -H 'sec-fetch-dest: document' -H 'sec-fetch-mode: navigate' \
+        -H 'sec-fetch-site: none' -H 'upgrade-insecure-requests: 1' \
+        -A 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36' \
+        'https://www.instagram.com/' 2>/dev/null)
+    code=$(printf '%s' "$out" | tail -1)
+    if [ "$code" = "429" ]; then echo "429"; return; fi
+    body=$(printf '%s' "$out" | sed '$d')
+    printf '%s' "$body" | grep -o '"country_code":"[A-Za-z][A-Za-z]"' | tail -1 | cut -d'"' -f4
 }
 
 # classify <body> → 输出 "CN" 或地区码或空（与 agent 同口径：contentRegion 首个）
@@ -115,6 +134,21 @@ check_stack() {
     else
         printf '｜Play 判定：取不到'
     fi
+    local meta
+    meta=$(meta_country "$stack")
+    if [ "$meta" = "429" ]; then
+        printf '｜Meta 判定：限流(429)'
+    elif [ -n "$meta" ]; then
+        printf '｜Meta 判定：%s' "$meta"
+        # Meta 与 Google 两套库判定不一致时点明（各自只对自家服务有效）
+        if [ "$yt_cn" -eq 1 ] && [ "$meta" != "CN" ]; then
+            printf '（Meta 侧非中国）'
+        elif [ "$yt_cn" -eq 0 ] && [ "$meta" = "CN" ]; then
+            printf ' ⚠️ Meta 侧判中国'
+        fi
+    else
+        printf '｜Meta 判定：取不到'
+    fi
     echo
 
     # ---- 直连对照（DoH 绕开本地 DNS）----
@@ -147,7 +181,7 @@ check_stack() {
     fi
 }
 
-echo "正在检测 Google 对本机出口的地区判定（YouTube + Play 双信号 + DoH 直连对照）……"
+echo "正在检测各平台对本机出口的地区判定（YouTube + Play + Meta 三信号 + DoH 直连对照）……"
 
 IP4=$(curl -4 -s --max-time 5 https://api4.ipify.org 2>/dev/null)
 if [ -n "$IP4" ]; then
