@@ -60,11 +60,17 @@ for c in files:
             cur = hashlib.md5()
             cur_len = 0
             got = 0
+            last_print = time.time()
             with urllib.request.urlopen(url, timeout=120) as resp:
                 while True:
                     chunk = resp.read(1024 * 1024)
                     if not chunk:
                         break
+                    if time.time() - last_print >= 30:
+                        last_print = time.time()
+                        el = time.time() - t0
+                        spd = got / el / 1048576 if el > 0 else 0
+                        print(f"进度 {got / size * 100:.1f}%  {got / 1048576:.0f}/{size / 1048576:.0f} MB  {spd:.2f} MB/s  已用 {el:.0f}s", flush=True)
                     md5.update(chunk)
                     off = 0
                     while off < len(chunk):
