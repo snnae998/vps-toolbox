@@ -44,7 +44,7 @@ print("要算", len(files), "个文件")
 
 for c in files:
     name, size = c["name"], c["size"]
-    cas_path = os.path.join(OUT, name + ".cas")
+    cas_path = os.path.join(OUT, "." + name + ".cas")
     if os.path.exists(cas_path):
         print("跳过(已有)", name[-40:])
         continue
@@ -99,7 +99,7 @@ for c in files:
            "create_time": str(int(time.time()))}
     content = base64.b64encode(json.dumps(cas, ensure_ascii=False).encode()).decode()
     open(cas_path, "w").write(content)
-    p = urllib.parse.quote(CAS_DIR + "/" + name + ".cas")
+    p = urllib.parse.quote(CAS_DIR + "/." + name + ".cas")
     r2 = call("/api/fs/put", tok=tok, method="PUT", raw=content.encode(),
               headers={"File-Path": p, "Content-Type": "application/octet-stream"})
     print("完成", name[-40:], round(size / 1048576 / max(time.time() - t0, 1), 1), "MB/s", "上传CAS:", r2.get("code"), r2.get("message"))
