@@ -85,6 +85,8 @@ for c in files:
                     got += len(chunk)
             if cur_len > 0:
                 slice_md5s.append(cur.hexdigest().upper())
+            if got != size:
+                raise IOError(f"短读 {got}/{size}，连接中途断开")
             break
         except Exception as e:
             print("第", attempt, "次失败:", e)
