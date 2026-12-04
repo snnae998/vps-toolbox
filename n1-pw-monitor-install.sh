@@ -36,7 +36,7 @@ if [ ! -f /etc/pw_mon/bot.env ]; then
     TOKEN=""
     for d in $(docker inspect monitor --format '{{range .Mounts}}{{.Source}} {{end}}' 2>/dev/null); do
         [ -d "$d" ] || continue
-        TOKEN=$(grep -aoEh '[0-9]{8,10}:[A-Za-z0-9_-]{35}' $(find "$d" -type f -size -50M 2>/dev/null | head -50) 2>/dev/null | head -1)
+        TOKEN=$(grep -aoEh '[0-9]{8,10}:[A-Za-z0-9_-]{35}' /dev/null $(find "$d" -type f -size -50M 2>/dev/null | head -50) 2>/dev/null | head -1)
         [ -n "$TOKEN" ] && break
     done
     if [ -n "$TOKEN" ]; then
