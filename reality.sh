@@ -165,7 +165,40 @@ else:
     for idx, i in enumerate(inbs, 1):
         parts = i.get("tag", "").split("|")
         name = parts[1] if len(parts) > 1 else i.get("tag")
-        pbk = parts[2] if len(parts) > 2 else "<缺失公钥>"
+        pbk = parts[2] if len(parts) > 2 else ""
+        if not pbk:
+            # node created elsewhere: derive the public key from the stored private key
+            try:
+                import base64
+                priv = i["tls"]["reality"]["private_key"]
+                k = bytearray(base64.urlsafe_b64decode(priv + "=" * (-len(priv) % 4)))
+                k[0] &= 248; k[31] &= 127; k[31] |= 64
+                n = int.from_bytes(k, "little")
+                p = 2**255 - 19
+                x2, z2, x3, z3, swap = 1, 0, 9, 1, 0
+                for t in range(254, -1, -1):
+                    kt = (n >> t) & 1
+                    swap ^= kt
+                    if swap:
+                        x2, x3 = x3, x2
+                        z2, z3 = z3, z2
+                    swap = kt
+                    A = (x2 + z2) % p; AA = A * A % p
+                    B = (x2 - z2) % p; BB = B * B % p
+                    E = (AA - BB) % p
+                    C = (x3 + z3) % p; D = (x3 - z3) % p
+                    DA = D * A % p; CB = C * B % p
+                    x3 = (DA + CB) ** 2 % p
+                    z3 = 9 * (DA - CB) ** 2 % p
+                    x2 = AA * BB % p
+                    z2 = E * (AA + 121665 * E) % p
+                if swap:
+                    x2, x3 = x3, x2
+                    z2, z3 = z3, z2
+                pub = (x2 * pow(z2, p - 2, p) % p).to_bytes(32, "little")
+                pbk = base64.urlsafe_b64encode(pub).decode().rstrip("=")
+            except Exception:
+                pbk = "<缺失公钥>"
         port = i.get("listen_port")
         try:
             uuid = i["users"][0]["uuid"]
