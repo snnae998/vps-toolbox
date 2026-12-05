@@ -12,6 +12,7 @@
 # 9. 一键检测送中（YouTube 对本机出口的地区判定）
 # 10. CF隧道升级（平滑升级 cloudflared，Docker/Compose/Systemd/OpenRC）
 # 11. SSH登录提醒（Telegram 实时监控 SSH 登录）
+# 12. VLESS Reality（sing-box Reality 节点一键管理）
 # ============================================================
 
 # --- 初始化子功能 ---
@@ -230,9 +231,10 @@ while true; do
   echo "9. 一键检测送中"
   echo "10. CF隧道升级"
   echo "11. SSH登录提醒"
+  echo "12. VLESS Reality"
   echo "0. 退出"
   echo "================================="
-  read -rp "请选择 [0-11]: " choice
+  read -rp "请选择 [0-12]: " choice
   case "$choice" in
     1) init_menu ;;
     2) bash <(curl -fsSL https://raw.githubusercontent.com/snnae998/key.sh/main/key.sh) ;;
@@ -245,6 +247,7 @@ while true; do
     9) bash <(curl -sL https://raw.githubusercontent.com/snnae998/vps-toolbox/main/songzhong.sh) ;;
     10) bash <(curl -sL https://raw.githubusercontent.com/snnae998/vps-toolbox/main/cloudflared-upgrade.sh) ;;
     11) bash <(curl -sL https://raw.githubusercontent.com/snnae998/vps-toolbox/main/tg-ssh-alert.sh) ;;
+    12) bash <(curl -sL https://raw.githubusercontent.com/snnae998/vps-toolbox/main/reality.sh) ;;
     0) echo "退出。"; exit 0 ;;
     "") ;;  # 空输入：手机端易误触回车，直接重显菜单，不报错
     *) echo "无效选项，请重新选择！"; sleep 1 ;;
