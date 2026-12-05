@@ -67,6 +67,13 @@ add_node() {
   read -rp "3. 伪装域名 SNI [直接回车默认 www.apple.com]: " SNI
   SNI="${SNI:-www.apple.com}"
 
+  echo ""
+  echo "将创建节点：备注 ${NODE_NAME} | 端口 ${PORT} | SNI ${SNI}"
+  read -rp "确认创建？[Y/n]: " CONFIRM
+  case "$CONFIRM" in
+    n|N) echo "已取消"; return ;;
+  esac
+
   echo "[1/3] 生成密钥..."
   UUID=$(sing-box generate uuid)
   KEYS=$(sing-box generate reality-keypair)
@@ -128,8 +135,16 @@ PY
   echo ""
   echo "=========================================="
   echo "✅ 生成成功 | 端口: ${PORT} | 备注: ${NODE_NAME}"
-  echo "vless://${UUID}@${IP}:${PORT}?encryption=none&flow=xtls-rprx-vision&security=reality&sni=${SNI}&fp=chrome&pbk=${PUB_KEY}&sid=${SHORT_ID}&type=tcp#${LINK_NAME}"
+  LINK="vless://${UUID}@${IP}:${PORT}?encryption=none&flow=xtls-rprx-vision&security=reality&sni=${SNI}&fp=chrome&pbk=${PUB_KEY}&sid=${SHORT_ID}&type=tcp#${LINK_NAME}"
+  echo "$LINK"
+  echo "------------------------------------------"
+  echo "地址: ${IP}    端口: ${PORT}"
+  echo "UUID: ${UUID}"
+  echo "SNI: ${SNI}    公钥: ${PUB_KEY}    ShortID: ${SHORT_ID}"
   echo "=========================================="
+  if command -v qrencode >/dev/null 2>&1; then
+    qrencode -t ANSIUTF8 "$LINK"
+  fi
 }
 
 list_nodes() {
@@ -167,12 +182,36 @@ PY
 
 del_node() {
   list_nodes
-  read -rp "输入要删除的节点端口号: " DEL_PORT
-  [ -z "$DEL_PORT" ] && return
-  if ! [[ "$DEL_PORT" =~ ^[0-9]+$ ]]; then
-    echo "❌ 端口号必须是数字"
+  read -rp "输入要删除的节点序号或端口号: " DEL_IN
+  [ -z "$DEL_IN" ] && return
+  if ! [[ "$DEL_IN" =~ ^[0-9]+$ ]]; then
+    echo "❌ 请输入数字（序号或端口号）"
     return
   fi
+  # small numbers are list indexes; resolve to the real port
+  DEL_PORT=$(python3 - << PY
+import json
+cfg = json.load(open("${CONF}"))
+inbs = [i for i in cfg.get("inbounds", []) if i.get("type") == "vless"]
+n = int("${DEL_IN}")
+ports = [i.get("listen_port") for i in inbs]
+if n in ports:
+    print(n)
+elif 1 <= n <= len(inbs):
+    print(inbs[n - 1].get("listen_port"))
+else:
+    print("")
+PY
+)
+  if [ -z "$DEL_PORT" ]; then
+    echo "❌ 没有序号或端口为 ${DEL_IN} 的节点"
+    return
+  fi
+  read -rp "确认删除端口 ${DEL_PORT} 的节点？[y/N]: " CONFIRM
+  case "$CONFIRM" in
+    y|Y) ;;
+    *) echo "已取消"; return ;;
+  esac
   cp "$CONF" "$CONF.bak"
   REMOVED=$(python3 - << PY
 import json
@@ -194,19 +233,50 @@ PY
   echo "✅ 已删除端口 ${DEL_PORT} 的节点（共移除 ${REMOVED} 条）"
 }
 
+svc_status() {
+  if ! command -v sing-box >/dev/null 2>&1; then echo "未安装"; return; fi
+  if systemctl is-active --quiet sing-box 2>/dev/null; then echo "运行中"; else echo "未运行"; fi
+}
+
+node_count() {
+  [ -f "$CONF" ] || { echo 0; return; }
+  python3 -c "import json; print(len([i for i in json.load(open('$CONF')).get('inbounds', []) if i.get('type') == 'vless']))" 2>/dev/null || echo 0
+}
+
+restart_svc() {
+  install_sb
+  apply_config && echo "✅ sing-box 已重启" || echo "❌ 重启失败，配置已回滚"
+}
+
+show_logs() {
+  echo "--- sing-box 最近 20 行日志 ---"
+  journalctl -u sing-box -n 20 --no-pager 2>/dev/null || echo "（无 systemd 日志）"
+}
+
 while true; do
-  echo "====== VLESS Reality 管理菜单 ======"
-  echo "1. 生成新 Reality 节点（支持指定端口 / 回车随机）"
-  echo "2. 查看所有已生成节点及订阅链接"
-  echo "3. 按端口删除指定节点"
-  echo "0. 退出"
-  read -rp "请选择 [0-3]: " CHOICE
+  clear
+  echo "=========================================="
+  echo "  VLESS Reality 管理（sing-box）"
+  echo "  服务状态: $(svc_status)    已有节点: $(node_count) 个"
+  echo "=========================================="
+  echo "  1. 生成新节点（指定端口 / 回车随机）"
+  echo "  2. 查看节点与订阅链接"
+  echo "  3. 删除节点（按序号或端口）"
+  echo "  4. 重启 sing-box 服务"
+  echo "  5. 查看服务日志"
+  echo "  0. 退出"
+  echo "=========================================="
+  read -rp "请选择 [0-5]: " CHOICE
   case "$CHOICE" in
     1) add_node ;;
     2) list_nodes ;;
     3) del_node ;;
-    0) exit 0 ;;
+    4) restart_svc ;;
+    5) show_logs ;;
+    0) echo "退出。"; exit 0 ;;
+    "") continue ;;
     *) echo "无效选项，请重新选择！" ;;
   esac
   echo ""
+  read -rp "按回车返回菜单..." _
 done
