@@ -64,8 +64,17 @@ add_node() {
     fi
   done
 
-  read -rp "3. 伪装域名 SNI [直接回车默认 www.apple.com]: " SNI
-  SNI="${SNI:-www.apple.com}"
+  echo "3. 选择伪装域名 SNI（直接输入数字或自定义域名）："
+  echo "   [1] www.apple.com (默认/通用)"
+  echo "   [2] learn.microsoft.com (美西推荐)"
+  echo "   [3] www.samsung.com (欧洲/亚太推荐)"
+  read -rp "   请选择 [1-3 或输入域名, 默认 1]: " SNI_INPUT
+  case "$SNI_INPUT" in
+    ""|"1") SNI="www.apple.com" ;;
+    "2") SNI="learn.microsoft.com" ;;
+    "3") SNI="www.samsung.com" ;;
+    *) SNI="$SNI_INPUT" ;;
+  esac
 
   echo ""
   echo "将创建节点：备注 ${NODE_NAME} | 端口 ${PORT} | SNI ${SNI}"
@@ -161,7 +170,8 @@ inbs = [i for i in cfg.get("inbounds", []) if i.get("type") == "vless"]
 if not inbs:
     print("当前没有任何 Reality 节点。")
 else:
-    print("\n当前已生成的 Reality 节点列表：")
+    print("\n--- 节点详情 ---")
+    links = []
     for idx, i in enumerate(inbs, 1):
         parts = i.get("tag", "").split("|")
         name = parts[1] if len(parts) > 1 else i.get("tag")
@@ -208,8 +218,15 @@ else:
             print(f"[{idx}] 备注: {name} | 端口: {port} | 配置不完整，跳过链接生成\n")
             continue
         link_name = urllib.parse.quote(name)
+        link = f"vless://{uuid}@${IP}:{port}?encryption=none&flow=xtls-rprx-vision&security=reality&sni={sni}&fp=chrome&pbk={pbk}&sid={sid}&type=tcp#{link_name}"
+        links.append(link)
         print(f"[{idx}] 备注: {name} | 端口: {port} | SNI: {sni}")
-        print(f"    vless://{uuid}@${IP}:{port}?encryption=none&flow=xtls-rprx-vision&security=reality&sni={sni}&fp=chrome&pbk={pbk}&sid={sid}&type=tcp#{link_name}\n")
+        print(f"    {link}\n")
+    if links:
+        print("--- 批量复制区（可直接全选导入 PassWall）---")
+        for l in links:
+            print(l)
+        print("------------------------------------------")
 PY
 }
 
@@ -271,6 +288,11 @@ svc_status() {
   if systemctl is-active --quiet sing-box 2>/dev/null; then echo "运行中"; else echo "未运行"; fi
 }
 
+node_ports() {
+  [ -f "$CONF" ] || { echo "无"; return; }
+  python3 -c "import json; ps=[str(i['listen_port']) for i in json.load(open('$CONF')).get('inbounds', []) if i.get('type') == 'vless']; print(','.join(ps) if ps else '无')" 2>/dev/null || echo "无"
+}
+
 node_count() {
   [ -f "$CONF" ] || { echo 0; return; }
   python3 -c "import json; print(len([i for i in json.load(open('$CONF')).get('inbounds', []) if i.get('type') == 'vless']))" 2>/dev/null || echo 0
@@ -291,6 +313,7 @@ while true; do
   echo "=========================================="
   echo "  VLESS Reality 管理（sing-box）"
   echo "  服务状态: $(svc_status)    已有节点: $(node_count) 个"
+  echo "  监听端口: $(node_ports)"
   echo "=========================================="
   echo "  1. 生成新节点（指定端口 / 回车随机）"
   echo "  2. 查看节点与订阅链接"
