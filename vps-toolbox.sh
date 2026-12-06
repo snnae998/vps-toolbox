@@ -1,6 +1,6 @@
 #!/bin/bash
 # 工具箱版本号：每次改动递增，菜单标题显示，用户可据此确认跑的是哪一版
-TOOLBOX_VERSION="v1.0.1"
+TOOLBOX_VERSION="v1.0.2"
 # ============================================================
 # VPS 一键工具箱
 # 1. 一键初始化你的VPS（全自动/单项可选）
@@ -239,7 +239,7 @@ while true; do
   read -rp "请选择 [0-12]: " choice
   case "$choice" in
     1) init_menu ;;
-    2) bash <(curl -fsSL https://raw.githubusercontent.com/snnae998/key.sh/6433ce0322197ec86d31ea8527045bdaa4ecb3d1/key.sh) ;;
+    2) bash <(curl -fsSL https://raw.githubusercontent.com/snnae998/key.sh/679f079039f8642cadd045190f11e27edd4b3d00/key.sh) ;;
     3) storage_guard ;;
     4) bash <(curl -fsSL https://raw.githubusercontent.com/MiaM1ku/taierspeedtest/main/run.sh) ;;
     5) bash <(curl -fsSL https://raw.githubusercontent.com/ibsgss/TcpQuality/main/runTcpQuality.sh) ;;
