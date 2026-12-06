@@ -237,7 +237,7 @@ while true; do
   read -rp "请选择 [0-12]: " choice
   case "$choice" in
     1) init_menu ;;
-    2) bash <(curl -fsSL https://raw.githubusercontent.com/snnae998/key.sh/main/key.sh) ;;
+    2) bash <(curl -fsSL https://raw.githubusercontent.com/snnae998/key.sh/6433ce0322197ec86d31ea8527045bdaa4ecb3d1/key.sh) ;;
     3) storage_guard ;;
     4) bash <(curl -fsSL https://raw.githubusercontent.com/MiaM1ku/taierspeedtest/main/run.sh) ;;
     5) bash <(curl -fsSL https://raw.githubusercontent.com/ibsgss/TcpQuality/main/runTcpQuality.sh) ;;
