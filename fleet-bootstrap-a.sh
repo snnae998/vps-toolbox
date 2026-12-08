@@ -3,7 +3,7 @@
 set -e
 WG_IP="$1"; TOKEN="$2"; NODE_ID="$3"
 N1_PUB="M3pPRHbhVs/R0peSc2ZzkJj1jhmRt1g0sx9D69gQOzw="
-AGENT_URL="https://raw.githubusercontent.com/snnae998/vps-toolbox/7b041d3c8318/fleet_agent.py"
+AGENT_URL="https://raw.githubusercontent.com/snnae998/vps-toolbox/c93ac121d52e721a928108e4eb5f89ac3f8eb4af/fleet_agent.py"
 if [ -z "$WG_IP" ] || [ -z "$TOKEN" ] || [ -z "$NODE_ID" ]; then echo "参数不全"; exit 1; fi
 echo "[1/4] 检查 wireguard-tools 与 python3..."
 if ! command -v wg-quick >/dev/null 2>&1; then
