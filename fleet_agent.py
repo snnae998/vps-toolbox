@@ -285,6 +285,28 @@ def node_flows():
     with FLOW_LOCK:
         return list(FLOWS)
 
+
+PUBIP = {'ts': 0, 'ip': None}
+def pub_ip():
+    now = int(time.time())
+    if PUBIP['ip'] and now - PUBIP['ts'] < 300:
+        return PUBIP['ip']
+    ip = None
+    for url in ('https://api.ipify.org', 'https://ifconfig.me/ip'):
+        rc, out = run(['curl', '-s', '-m', '8', url], timeout=12)
+        cand = out.strip()
+        if re.match(r'^\d+\.\d+\.\d+\.\d+$', cand):
+            ip = cand
+            break
+    if not ip:
+        rc, out = run(['ip', 'route', 'get', '1.1.1.1'], timeout=8)
+        m = re.search(r'src (\d+\.\d+\.\d+\.\d+)', out)
+        if m:
+            ip = m.group(1)
+    if ip:
+        PUBIP['ip'] = ip; PUBIP['ts'] = now
+    return PUBIP['ip']
+
 def collect():
     sb = singbox_rules()
     hits, counts = sb_hits() if sb else ([], {})
@@ -293,6 +315,7 @@ def collect():
         'sys': sys_info(), 'wg': wg_info(),
         'services': services(), 'containers': containers(),
         'singbox': sb, 'sb_hits': hits, 'sb_counts': counts, 'flows': node_flows(),
+        'pub_ip': pub_ip(),
     }
 
 CACHE = {'ts': 0, 'data': None}
@@ -321,6 +344,26 @@ def do_action(action, target, extra):
         verb = action.split('-')[0]
         rc, out = run(['docker', verb, target], timeout=60)
         return rc == 0, out.strip()[-200:]
+    if action == 'set-n1-endpoint':
+        ep = (payload.get('endpoint') or '').strip()
+        if not re.match(r'^\d+\.\d+\.\d+\.\d+$', ep):
+            return {'ok': False, 'error': 'bad endpoint'}
+        try:
+            conf_path = '/etc/wireguard/wg0.conf'
+            conf = open(conf_path).read()
+            if 'Endpoint =' in conf:
+                conf = re.sub(r'Endpoint = .*', 'Endpoint = %s:51820' % ep, conf)
+            else:
+                conf = conf.replace('AllowedIPs = 10.66.0.2/32', 'AllowedIPs = 10.66.0.2/32\nEndpoint = %s:51820\nPersistentKeepalive = 25' % ep)
+            if 'PersistentKeepalive' not in conf:
+                conf = conf.replace('Endpoint = %s:51820' % ep, 'Endpoint = %s:51820\nPersistentKeepalive = 25' % ep)
+            open(conf_path, 'w').write(conf)
+            run(['wg', 'set', 'wg0', 'peer', 'M3pPRHbhVs/R0peSc2ZzkJj1jhmRt1g0sx9D69gQOzw=', 'endpoint', '%s:51820' % ep, 'persistent-keepalive', '25'], timeout=10)
+            audit('set-n1-endpoint', ep, True)
+            return {'ok': True}
+        except Exception as e:
+            return {'ok': False, 'error': str(e)}
+
     if action == 'set-token':
         nt = (payload.get('token') or '').strip()
         if len(nt) < 16:
