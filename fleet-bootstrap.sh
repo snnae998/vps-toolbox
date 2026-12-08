@@ -3,7 +3,7 @@
 set -e
 CODE="$1"
 REG_URL="https://fleetreg.clawcloud.de/cgi-bin/fleetreg"
-AGENT_URL="https://raw.githubusercontent.com/snnae998/vps-toolbox/BOOTSTRAP_COMMIT/fleet_agent.py"
+AGENT_URL="https://raw.githubusercontent.com/snnae998/vps-toolbox/7b041d3c8318/fleet_agent.py"
 if [ -z "$CODE" ]; then echo "用法: sh fleet-bootstrap.sh <登记码>"; exit 1; fi
 echo "[1/5] 检查 wireguard-tools 与 python3..."
 if ! command -v wg-quick >/dev/null 2>&1; then
