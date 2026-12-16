@@ -1,6 +1,6 @@
 #!/bin/bash
 # 工具箱版本号：每次改动递增，菜单标题显示，用户可据此确认跑的是哪一版
-TOOLBOX_VERSION="v1.0.3"
+TOOLBOX_VERSION="v1.0.4"
 # ============================================================
 # VPS 一键工具箱
 # 1. 一键初始化你的VPS（全自动/单项可选）
@@ -15,6 +15,7 @@ TOOLBOX_VERSION="v1.0.3"
 # 10. CF隧道升级（平滑升级 cloudflared，Docker/Compose/Systemd/OpenRC）
 # 11. SSH登录提醒（Telegram 实时监控 SSH 登录）
 # 12. VLESS Reality（sing-box Reality 节点一键管理）
+# 13. 重装 Debian 13（自有 DD 镜像：kexec 一键 / 救援 DD，钥匙注入+主机钥匙保留）
 # ============================================================
 
 # --- 初始化子功能 ---
@@ -216,6 +217,134 @@ CLEANEOF
   fi
 }
 
+
+# --- 重装 Debian 13（自有 DD 镜像） ---
+# 调用 snnae998/debian13-minimal-dd 的 dd-install.sh：显式选盘 + YES 确认
+# 在 dd-install.sh 内完成，这里只做信息展示、模式/钥匙选择与汇总复述，
+# 不削弱、不跳过它的确认。取消随时可退，下载前不改系统任何东西。
+reinstall_menu() {
+  local DD_URL="https://raw.githubusercontent.com/snnae998/debian13-minimal-dd/main/dd-install.sh"
+  while true; do
+    clear
+    echo "================ 重装 Debian 13 ================"
+    echo "当前系统：$(hostname 2>/dev/null) / $(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-未知}") / 内核 $(uname -r)"
+    echo "当前 IP ：$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}')"
+    echo "本机磁盘："
+    lsblk -d -o NAME,SIZE,MODEL -e 1,7,11 2>/dev/null || lsblk -d -o NAME,SIZE,MODEL 2>/dev/null
+    echo "------------------------------------------------"
+    echo "将要发生：目标盘全部数据清空，写入 Debian 13 极简镜像（1GiB，"
+    echo "          BIOS+UEFI 双启动，大盘自动扩容），写完重启进新系统。"
+    echo "保留什么：SSH 主机钥匙（指纹不变）；注入公钥后只许钥匙登录、"
+    echo "          root 密码锁定。网络静态参数自动检测带入新系统。"
+    echo "------------------------------------------------"
+    if [ -s /root/.ssh/authorized_keys ]; then
+      echo "钥匙：自动带入当前 /root/.ssh/authorized_keys（$(grep -c . /root/.ssh/authorized_keys) 行）"
+    else
+      echo "钥匙：当前无 authorized_keys，可选 3 手动贴公钥；不贴则新系统"
+      echo "      用默认 root 密码（首次登录立即改）。"
+    fi
+    echo "------------------------------------------------"
+    echo "1. kexec 一键重装（推荐：运行系统中直接跑，内存写盘）"
+    echo "2. 救援模式 DD（当前已在救援系统、目标盘未挂载时用）"
+    echo "3. 手动贴 SSH 公钥后 kexec 一键重装"
+    echo "0. 返回主菜单"
+    echo "================================================"
+    read -rp "请选择 [0-3]: " c
+    local mode="" ssh_key_arg=""
+    case "$c" in
+      1) mode="oneclick" ;;
+      2) mode="rescue" ;;
+      3)
+        echo "粘贴 SSH 公钥（一行，ssh-ed25519/ssh-rsa/ecdsa- 开头，直接回车取消）:"
+        read -rp "> " pasted_key
+        case "$pasted_key" in
+          ssh-ed25519\ *|ssh-rsa\ *|ecdsa-sha2-*\ *|sk-ssh-ed25519@openssh.com\ *|sk-ecdsa-sha2-nistp256@openssh.com\ *)
+            mode="oneclick"; ssh_key_arg="$pasted_key" ;;
+          "") echo "已取消，未做任何改动。"; sleep 1; continue ;;
+          *) echo "这不像 SSH 公钥，已取消，未做任何改动。"; sleep 1; continue ;;
+        esac
+        ;;
+      0) return ;;
+      "") continue ;;
+      *) echo "无效选项！"; sleep 1; continue ;;
+    esac
+    echo ""
+    echo "选目标盘（整盘，不要选带数字的分区；直接回车取消）:"
+    lsblk -d -o NAME,SIZE,MODEL -e 1,7,11 2>/dev/null || lsblk -d -o NAME,SIZE,MODEL 2>/dev/null
+    read -rp "输入目标盘名（例如 /dev/sda）: " disk
+    if [ -z "$disk" ]; then
+      echo "已取消，未做任何改动。"
+      sleep 1
+      continue
+    fi
+    if [ ! -b "$disk" ]; then
+      echo "错误：$disk 不是块设备，已取消，未做任何改动。"
+      sleep 1
+      continue
+    fi
+    echo ""
+    echo "================ 汇总确认 ================"
+    if [ "$mode" = "oneclick" ]; then
+      echo "模式：kexec 一键（内存写盘，失败可 SSH 进内存系统看日志）"
+    else
+      echo "模式：救援 DD（写完需在面板切回硬盘启动）"
+    fi
+    echo "目标盘：$disk（$(lsblk -d -n -o SIZE,MODEL "$disk" 2>/dev/null)）全部数据清空"
+    if [ -n "$ssh_key_arg" ]; then
+      echo "钥匙：手动贴的公钥注入新系统，root 密码锁定"
+    elif [ -s /root/.ssh/authorized_keys ]; then
+      echo "钥匙：自动带入当前 authorized_keys，root 密码锁定"
+    else
+      echo "钥匙：无，新系统默认 root 密码（首次登录立即改）"
+    fi
+    echo "主机钥匙：保留，指纹不变"
+    echo "下一步：下载 dd-install.sh 后它会再让你完整输入 YES 才真正写盘；"
+    echo "        在那之前随时 Ctrl+C 取消，系统未动。"
+    echo "=========================================="
+    read -rp "继续下载并进入装机脚本？[y/N]: " go
+    if [ "$go" != "y" ] && [ "$go" != "Y" ]; then
+      echo "已取消，未做任何改动。"
+      sleep 1
+      continue
+    fi
+    echo "正在下载 dd-install.sh ..."
+    if ! curl -fsSL "$DD_URL" -o /tmp/dd-install.sh; then
+      echo "❌ 下载失败，未做任何改动。"
+      sleep 1
+      continue
+    fi
+    if ! grep -q -- '--ssh-key' /tmp/dd-install.sh; then
+      echo "⚠️ 线上 dd-install.sh 还没有钥匙注入参数（P0 未发布）。"
+      read -rp "仍按旧版继续（无钥匙注入/主机钥匙保留）？[y/N]: " go2
+      if [ "$go2" != "y" ] && [ "$go2" != "Y" ]; then
+        echo "已取消，未做任何改动。"
+        sleep 1
+        continue
+      fi
+      ssh_key_arg=""
+      if [ "$mode" = "oneclick" ]; then
+        bash /tmp/dd-install.sh --oneclick "$disk"
+      else
+        bash /tmp/dd-install.sh "$disk"
+      fi
+    elif [ "$mode" = "oneclick" ]; then
+      if [ -n "$ssh_key_arg" ]; then
+        bash /tmp/dd-install.sh --oneclick "$disk" --ssh-key "$ssh_key_arg"
+      else
+        bash /tmp/dd-install.sh --oneclick "$disk"
+      fi
+    else
+      if [ -n "$ssh_key_arg" ]; then
+        bash /tmp/dd-install.sh "$disk" --ssh-key "$ssh_key_arg"
+      else
+        bash /tmp/dd-install.sh "$disk"
+      fi
+    fi
+    echo ""
+    read -rp "按回车返回重装菜单..." _
+  done
+}
+
 # --- 主菜单 ---
 while true; do
   clear
@@ -234,9 +363,10 @@ while true; do
   echo "10. CF隧道升级"
   echo "11. SSH登录提醒"
   echo "12. VLESS Reality"
+  echo "13. 重装 Debian 13"
   echo "0. 退出"
   echo "================================="
-  read -rp "请选择 [0-12]: " choice
+  read -rp "请选择 [0-13]: " choice
   case "$choice" in
     1) init_menu ;;
     2) bash <(curl -fsSL https://raw.githubusercontent.com/snnae998/key.sh/721eddb5d34d15d3a87d5052f63b9fb0fe2dd890/key.sh) ;;
@@ -250,6 +380,7 @@ while true; do
     10) bash <(curl -sL https://raw.githubusercontent.com/snnae998/vps-toolbox/main/cloudflared-upgrade.sh) ;;
     11) bash <(curl -sL https://raw.githubusercontent.com/snnae998/vps-toolbox/main/tg-ssh-alert.sh) ;;
     12) bash <(curl -sL https://raw.githubusercontent.com/snnae998/vps-toolbox/main/reality.sh) ;;
+    13) reinstall_menu ;;
     0) echo "退出。"; exit 0 ;;
     "") ;;  # 空输入：手机端易误触回车，直接重显菜单，不报错
     *) echo "无效选项，请重新选择！"; sleep 1 ;;
