@@ -1,6 +1,6 @@
 #!/bin/bash
 # 工具箱版本号：每次改动递增，菜单标题显示，用户可据此确认跑的是哪一版
-TOOLBOX_VERSION="v1.0.6"
+TOOLBOX_VERSION="v1.0.7"
 # ============================================================
 # VPS 一键工具箱
 # 1. 一键初始化你的VPS（全自动/单项可选）
@@ -339,6 +339,14 @@ reinstall_menu() {
         echo "静态网络：未检测到，新系统走 DHCP（/32 商家慎用，先确认）"
       fi
     fi
+    # 小内存机（<1GiB）自动给新系统带 zram swap，防 OOM
+    zram_args=()
+    _mem_kb="$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null)"
+    case "$_mem_kb" in ''|*[!0-9]*) _mem_kb=0 ;; esac
+    if [ "$_mem_kb" -gt 0 ] && [ "$_mem_kb" -lt 1048576 ]; then
+      zram_args=(--zram)
+      echo "zram：内存 $((_mem_kb / 1024))MB <1GiB，新系统自动带 zram swap"
+    fi
     echo "主机钥匙：保留（救援模式从目标盘旧分区扫描），指纹不变"
     echo "下一步：下载 dd-install.sh 后它会再让你完整输入 YES 才真正写盘；"
     echo "        在那之前随时 Ctrl+C 取消，系统未动。"
@@ -371,12 +379,12 @@ reinstall_menu() {
       fi
     elif [ "$mode" = "oneclick" ]; then
       if [ -n "$ssh_key_arg" ]; then
-        bash /tmp/dd-install.sh --oneclick "$disk" --ssh-key "$ssh_key_arg"
+        bash /tmp/dd-install.sh --oneclick "$disk" --ssh-key "$ssh_key_arg" "${zram_args[@]}"
       else
-        bash /tmp/dd-install.sh --oneclick "$disk"
+        bash /tmp/dd-install.sh --oneclick "$disk" "${zram_args[@]}"
       fi
     else
-      _args=("$disk")
+      _args=("$disk" "${zram_args[@]}")
       [ -n "$ssh_key_arg" ] && _args+=(--ssh-key "$ssh_key_arg")
       [ -n "$ssh_key_file" ] && _args+=(--ssh-key-file "$ssh_key_file")
       [ -n "$ssh_port_arg" ] && _args+=(--ssh-port "$ssh_port_arg")
