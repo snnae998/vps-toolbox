@@ -89,7 +89,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/snnae998/vps-toolbox/main/vp
 
 ## 9. 一键检测送中
 
-调用本仓库的 [songzhong.sh](songzhong.sh)，检测 YouTube 对本机出口 IP 的地区判定（与 xykt IPQuality 同一口径：抓 YouTube Premium 页面查 `www.google.cn` 信号）。IPv4 / IPv6 分开检测并显示各自出口 IP，约 3 秒出结果；页面打不开时会明确提示无法判定，不会误报未送中。
+调用本仓库的 [songzhong.sh](songzhong.sh)，Google 与 Meta 并列判定本机出口地区：Google 用 YouTube Premium（与 xykt IPQuality 同一口径，查 `www.google.cn` 信号）+ Play 商店双信号；Meta 用 Instagram 首页 SSR 的 `PolarisSiteData country_code`（机制借鉴 magicno meta-locate），本地 DNS 与 DoH 直连双通道对照并标注 DNS 是否改写，Meta 与 Google 判定不一致标「异常」单独一行。IPv4 / IPv6 分开检测并显示各自出口 IP；取不到信号时明确提示无法判定，不会误报。
 
 也可单独运行：
 
