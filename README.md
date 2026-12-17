@@ -25,6 +25,8 @@ bash <(curl -fsSL https://raw.githubusercontent.com/snnae998/vps-toolbox/main/vp
 9. 一键检测送中
 10. CF隧道升级
 11. SSH登录提醒
+12. VLESS Reality
+13. 重装 Debian 13
 0. 退出
 =================================
 ```
@@ -116,6 +118,20 @@ bash <(curl -sL https://raw.githubusercontent.com/snnae998/vps-toolbox/main/clou
 ```bash
 bash <(curl -sL https://raw.githubusercontent.com/snnae998/vps-toolbox/main/tg-ssh-alert.sh)
 ```
+
+## 12. VLESS Reality
+
+调用 [reality.sh](reality.sh)，部署 VLESS Reality 节点。
+
+## 13. 重装 Debian 13
+
+调用 [debian13-minimal-dd](https://github.com/snnae998/debian13-minimal-dd) 的 `dd-install.sh`（工具箱 v1.0.6）。子菜单先展示当前系统、IP、磁盘列表与将要发生什么，再选模式：
+
+1. kexec 一键重装（推荐：运行系统中直接跑，内存写盘；缺 kexec-tools 自动装）
+2. 救援模式 DD（当前已在救援系统、目标盘未挂载时用；传钥匙、检测端口与静态参数）
+3. 手动贴 SSH 公钥后 kexec 一键重装
+
+随后显式选盘、汇总复述确认，脚本内仍需输入 `YES`；任意一步可取消。默认自动带入当前 `authorized_keys`、保留主机指纹、root 密码锁定；静态 IPv4/IPv6（含 /32 on-link 网关）自动检测注入。**重装会清空目标盘，操作前先备份业务。**
 
 ## 适用系统
 
