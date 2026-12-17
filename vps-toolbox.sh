@@ -1,6 +1,6 @@
 #!/bin/bash
 # 工具箱版本号：每次改动递增，菜单标题显示，用户可据此确认跑的是哪一版
-TOOLBOX_VERSION="v1.0.4"
+TOOLBOX_VERSION="v1.0.5"
 # ============================================================
 # VPS 一键工具箱
 # 1. 一键初始化你的VPS（全自动/单项可选）
@@ -250,10 +250,42 @@ reinstall_menu() {
     echo "0. 返回主菜单"
     echo "================================================"
     read -rp "请选择 [0-3]: " c
-    local mode="" ssh_key_arg=""
+    local mode="" ssh_key_arg="" ssh_key_file="" ssh_port_arg="" static_args=()
     case "$c" in
       1) mode="oneclick" ;;
-      2) mode="rescue" ;;
+      2)
+        mode="rescue"
+        echo "救援模式：当前环境的 authorized_keys 多半是商家救援的钥匙、不是你的。"
+        echo "粘贴你的 SSH 公钥（一行；直接回车=用当前 authorized_keys，请确认那是你的）:"
+        read -rp "> " pasted_key
+        case "$pasted_key" in
+          ssh-ed25519\ *|ssh-rsa\ *|ecdsa-sha2-*\ *|sk-ssh-ed25519@openssh.com\ *|sk-ecdsa-sha2-nistp256@openssh.com\ *)
+            ssh_key_arg="$pasted_key" ;;
+          "")
+            if [ -s /root/.ssh/authorized_keys ]; then
+              ssh_key_file="/root/.ssh/authorized_keys"
+              echo "将用当前 authorized_keys（$(grep -c . /root/.ssh/authorized_keys) 行）注入新系统。"
+            else
+              echo "无公钥：新系统用默认 root 密码（首次登录立即改）。"
+            fi ;;
+          *) echo "这不像 SSH 公钥，已取消，未做任何改动。"; sleep 1; continue ;;
+        esac
+        # 救援环境里检测当前 SSH 端口与静态网络，一并传给 dd-install.sh，
+        # 否则新系统会落回 22 端口 + DHCP（/32 商家直接失联）。
+        ssh_port_arg="$(awk '/^[[:space:]]*Port[[:space:]]+/ {print $2; exit}' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null)"
+        case "$ssh_port_arg" in ''|*[!0-9]*) ssh_port_arg="" ;; esac
+        _nic="$(ip route show default 2>/dev/null | awk '/default/ {print $5; exit}')"
+        _sip=""; _gw=""; _dns=""
+        if [ -n "$_nic" ]; then
+          _sip="$(ip -4 addr show dev "$_nic" 2>/dev/null | awk '/inet / {print $2; exit}')"
+          _gw="$(ip route show default 2>/dev/null | awk '/default/ {print $3; exit}')"
+        fi
+        _dns="$(awk '/^nameserver[[:space:]]+/ {print $2}' /etc/resolv.conf 2>/dev/null | grep -v '^127\.' | head -n 2 | paste -sd, - 2>/dev/null)"
+        if [ -n "$_sip" ] && [ -n "$_gw" ]; then
+          static_args=(--static-ip "$_sip" --static-gw "$_gw")
+          [ -n "$_dns" ] && static_args+=(--static-dns "$_dns")
+        fi
+        ;;
       3)
         echo "粘贴 SSH 公钥（一行，ssh-ed25519/ssh-rsa/ecdsa- 开头，直接回车取消）:"
         read -rp "> " pasted_key
@@ -292,12 +324,22 @@ reinstall_menu() {
     echo "目标盘：$disk（$(lsblk -d -n -o SIZE,MODEL "$disk" 2>/dev/null)）全部数据清空"
     if [ -n "$ssh_key_arg" ]; then
       echo "钥匙：手动贴的公钥注入新系统，root 密码锁定"
-    elif [ -s /root/.ssh/authorized_keys ]; then
+    elif [ -n "$ssh_key_file" ]; then
+      echo "钥匙：当前 authorized_keys 注入新系统，root 密码锁定"
+    elif [ "$mode" = "oneclick" ] && [ -s /root/.ssh/authorized_keys ]; then
       echo "钥匙：自动带入当前 authorized_keys，root 密码锁定"
     else
       echo "钥匙：无，新系统默认 root 密码（首次登录立即改）"
     fi
-    echo "主机钥匙：保留，指纹不变"
+    if [ "$mode" = "rescue" ]; then
+      echo "SSH 端口：${ssh_port_arg:-22（未检测到，默认）}"
+      if [ "${#static_args[@]}" -gt 0 ]; then
+        echo "静态网络：${static_args[*]}（/32 自动 onlink）"
+      else
+        echo "静态网络：未检测到，新系统走 DHCP（/32 商家慎用，先确认）"
+      fi
+    fi
+    echo "主机钥匙：保留（救援模式从目标盘旧分区扫描），指纹不变"
     echo "下一步：下载 dd-install.sh 后它会再让你完整输入 YES 才真正写盘；"
     echo "        在那之前随时 Ctrl+C 取消，系统未动。"
     echo "=========================================="
@@ -334,11 +376,12 @@ reinstall_menu() {
         bash /tmp/dd-install.sh --oneclick "$disk"
       fi
     else
-      if [ -n "$ssh_key_arg" ]; then
-        bash /tmp/dd-install.sh "$disk" --ssh-key "$ssh_key_arg"
-      else
-        bash /tmp/dd-install.sh "$disk"
-      fi
+      _args=("$disk")
+      [ -n "$ssh_key_arg" ] && _args+=(--ssh-key "$ssh_key_arg")
+      [ -n "$ssh_key_file" ] && _args+=(--ssh-key-file "$ssh_key_file")
+      [ -n "$ssh_port_arg" ] && _args+=(--ssh-port "$ssh_port_arg")
+      [ "${#static_args[@]}" -gt 0 ] && _args+=("${static_args[@]}")
+      bash /tmp/dd-install.sh "${_args[@]}"
     fi
     echo ""
     read -rp "按回车返回重装菜单..." _
