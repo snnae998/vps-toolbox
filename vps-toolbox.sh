@@ -1,6 +1,6 @@
 #!/bin/bash
 # 工具箱版本号：每次改动递增，菜单标题显示，用户可据此确认跑的是哪一版
-TOOLBOX_VERSION="v1.0.7"
+TOOLBOX_VERSION="v1.0.8"
 # ============================================================
 # VPS 一键工具箱
 # 1. 一键初始化你的VPS（全自动/单项可选）
@@ -347,6 +347,11 @@ reinstall_menu() {
       zram_args=(--zram)
       echo "zram：内存 $((_mem_kb / 1024))MB <1GiB，新系统自动带 zram swap"
     fi
+    if [ "$mode" = "oneclick" ]; then
+      echo "主机名：带入当前 $(hostname 2>/dev/null)，重装后不变"
+    else
+      echo "主机名：救援脚本里确认（留空为镜像默认 debian13）"
+    fi
     echo "主机钥匙：保留（救援模式从目标盘旧分区扫描），指纹不变"
     echo "下一步：下载 dd-install.sh 后它会再让你完整输入 YES 才真正写盘；"
     echo "        在那之前随时 Ctrl+C 取消，系统未动。"
@@ -379,9 +384,9 @@ reinstall_menu() {
       fi
     elif [ "$mode" = "oneclick" ]; then
       if [ -n "$ssh_key_arg" ]; then
-        bash /tmp/dd-install.sh --oneclick "$disk" --ssh-key "$ssh_key_arg" "${zram_args[@]}"
+        bash /tmp/dd-install.sh --oneclick "$disk" --hostname "$(hostname)" --ssh-key "$ssh_key_arg" "${zram_args[@]}"
       else
-        bash /tmp/dd-install.sh --oneclick "$disk" "${zram_args[@]}"
+        bash /tmp/dd-install.sh --oneclick "$disk" --hostname "$(hostname)" "${zram_args[@]}"
       fi
     else
       _args=("$disk" "${zram_args[@]}")
