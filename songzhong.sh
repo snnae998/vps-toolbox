@@ -14,7 +14,7 @@
 
 COOKIE='YSC=BiCUU3-5Gdk; CONSENT=YES+cb.20220301-11-p0.en+FX+700; GPS=1; VISITOR_INFO1_LIVE=4VwPMkB7W5A; PREF=tz=Asia.Shanghai; _gcl_au=1.1.1809531354.1646633279'
 URL='https://www.youtube.com/premium'
-UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36'
 
 # 颜色开关必须在主 shell 先定好：status_cell 等函数在 $(...) 子 shell 里执行，
 # 子 shell 的 stdout 是管道，[ -t 1 ] 恒假，现场判断会把色块全吞掉。
@@ -296,7 +296,12 @@ probe_amazon() {
     local r reg
     r=$(curl -"$1" -sL --max-time 10 -A "$UA" 'https://www.primevideo.com' 2>/dev/null)
     if [ -z "$r" ]; then echo "$(fail_st "$1")|--|--"; return; fi
-    reg=$(printf '%s' "$r" | grep -oE '"currentTerritory": ?"[A-Z][A-Z]"' | head -1 | cut -d'"' -f4)
+    # currentTerritory 后空格数不定（xykt 用 \s*），放宽匹配；取不到重试一次
+    reg=$(printf '%s' "$r" | grep -oE '"currentTerritory":[[:space:]]*"[A-Z][A-Z]"' | head -1 | grep -oE '[A-Z][A-Z]"$' | cut -c1-2)
+    if [ -z "$reg" ]; then
+        r=$(curl -"$1" -sL --max-time 10 -A "$UA" 'https://www.primevideo.com' 2>/dev/null)
+        reg=$(printf '%s' "$r" | grep -oE '"currentTerritory":[[:space:]]*"[A-Z][A-Z]"' | head -1 | grep -oE '[A-Z][A-Z]"$' | cut -c1-2)
+    fi
     if [ -n "$reg" ]; then echo "yes|$reg|$(dns_type "$1" www.primevideo.com)";
     else echo "blocked|--|--"; fi
 }
@@ -506,48 +511,51 @@ probe_wikipedia() {
     else echo "bad|${reg:---}|--"; fi
 }
 
-# 紧凑网格（照 xykt 近景密度）：每列宽 10，服务名/色块/地区全部居中，
-# 行标签蓝色、服务商青色斜体、地区绿字；整体宽约 80，普通终端一屏内。
-# 色块宽 8（文字+两侧空格，3 字块刚好 8），列内左右各留 1 空格。
-color_block() { # bg fg txt -> 宽 8 色块（块外不补，列居中另补）
+# 紧凑网格（照 xykt 近景密度）：每列固定宽 11，服务名/色块/地区全部居中，
+# 行标签蓝色、服务商青色斜体、地区绿字；整体宽约 87，普通终端一屏内。
+# 色块统一宽 9，列内左右各留 1 空格；地区 [ALISG] 宽 7 居中不撑列。
+color_block() { # bg fg txt -> 宽 9 色块（块外不补，列居中另补）
     if [ -n "$SZ_COLOR" ]; then printf '\033[%s;%sm%s\033[0m' "$1" "$2" "$3";
     else printf '%s' "$3"; fi
 }
 status_cell() {
     case "$1" in
-        yes)     color_block 42  37 '  解锁  ' ;;
-        limited) color_block 43  30 ' 受约束 ' ;;
-        pending) color_block 43  30 ' 待支持 ' ;;
-        readonly) color_block 43 30 '  只读  ' ;;
-        noipv6)  color_block 43  30 ' 无IPv6 ' ;;
-        blocked) color_block 41  37 '  屏蔽  ' ;;
-        org)     color_block 43  30 ' 仅自制 ' ;;
-        no)      color_block 41  37 '  屏蔽  ' ;;
-        web)     color_block 43  30 ' 仅网页 ' ;;
-        app)     color_block 43  30 ' 仅APP  ' ;;
-        idc)     color_block 43  30 '  机房  ' ;;
-        captcha) color_block 43  30 ' 需验证 ' ;;
-        noprem)  color_block 41  37 ' 禁会员 ' ;;
-        cn)      color_block 41  37 '  中国  ' ;;
-        *)       color_block 41  37 '  失败  ' ;;
+        yes)     color_block 42  37 '  解锁   ' ;;
+        limited) color_block 43  30 '  受约束 ' ;;
+        pending) color_block 43  30 '  待支持 ' ;;
+        readonly) color_block 43 30 '  只读   ' ;;
+        noipv6)  color_block 43  30 ' 无IPv6  ' ;;
+        blocked) color_block 41  37 '  屏蔽   ' ;;
+        org)     color_block 43  30 '  仅自制 ' ;;
+        no)      color_block 41  37 '  屏蔽   ' ;;
+        web)     color_block 43  30 '  仅网页 ' ;;
+        app)     color_block 43  30 '  仅APP  ' ;;
+        idc)     color_block 43  30 '  机房   ' ;;
+        captcha) color_block 43  30 '  需验证 ' ;;
+        noprem)  color_block 41  37 '  禁会员 ' ;;
+        cn)      color_block 41  37 '  中国   ' ;;
+        *)       color_block 41  37 '  失败   ' ;;
     esac
 }
-region_cell() { # 绿字 [US] 居中宽 8
-    local r="$1"
-    if [ "$r" = "--" ] || [ -z "$r" ]; then printf '   --   ';
-    elif [ -n "$SZ_COLOR" ]; then printf '  \033[32m[%s]\033[0m  ' "$r";
-    else printf '  [%s]  ' "$r"; fi
+region_cell() { # 绿字 [US]/[ALISG] 居中宽 9（超宽截断保对齐）
+    local r="$1" t n l rr
+    if [ "$r" = "--" ] || [ -z "$r" ]; then t='--'; else t="[$r]"; fi
+    [ "${#t}" -gt 9 ] && t=$(printf '%s' "$t" | cut -c1-9)
+    n=${#t}; l=$(( (9 - n) / 2 )); rr=$(( 9 - n - l ))
+    if [ "$t" != "--" ] && [ -n "$SZ_COLOR" ]; then
+        printf '%*s\033[32m%s\033[0m%*s' "$l" '' "$t" "$rr" ''
+    else printf '%*s%s%*s' "$l" '' "$t" "$rr" ''; fi
 }
 type_cell() {
     case "$1" in
-        原生) color_block 42 37 '  原生  ' ;;
-        DNS) color_block 43 30 '  DNS   ' ;;
-        *) printf '   --   ' ;;
+        原生) color_block 42 37 '  原生   ' ;;
+        DNS) color_block 43 30 '   DNS   ' ;;
+        *) printf '    --   ' ;;
     esac
 }
-center10() { # ASCII 居中到宽 10
+center10() { # ASCII 居中到列宽 11
     local t="$1" n=${#1} l r
-    l=$(( (10 - n) / 2 )); r=$(( 10 - n - l ))
+    l=$(( (11 - n) / 2 )); r=$(( 11 - n - l ))
     printf '%*s%s%*s' "$l" '' "$t" "$r" ''
 }
 
