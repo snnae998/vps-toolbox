@@ -161,7 +161,8 @@ mask_ip() {
 
 # ---------- 流媒体 / AI 解锁网格 ----------
 # 方法为公开的页面特征探活（各服务自己页面返回的地区/封锁标记），代码自写。
-# 每项返回：状态码|地区|方式  状态码 yes/limited/no/cn/bad/pending/org
+# 每项返回：状态码|地区|方式  状态码 yes/limited/no/blocked/cn/bad/noipv6/readonly/pending/org
+# 文案对齐 xykt：v6 无路由/无 AAAA/连接失败=无IPv6(橙)，明确 403 屏蔽机房=屏蔽(红)，真超时/未知=失败(灰)
 
 dns_type() {
     # 本地解析到私网/fake-ip，或随机子域本地有、DoH 无 = DNS 改写；否则原生
@@ -187,25 +188,34 @@ trace_loc() { # stack host -> Cloudflare trace 的 loc
         | sed -n 's/^loc=//p' | head -1 | tr -d '\r'
 }
 blocked_cc() { case "$1" in HK|MO|RU|BY|IR|KP|SY|CU) return 0;; *) return 1;; esac; }
+# 连接类失败的状态：v6 栈一律先判无IPv6（无 AAAA/无路由/连不上），v4 才是失败
+fail_st() { if [ "$1" = "6" ]; then echo noipv6; else echo bad; fi; }
 
 probe_tiktok() {
     local r reg; r=$(http_get "$1" 'https://www.tiktok.com/')
     reg=$(body_of "$r" | grep -o '"region":"[A-Z][A-Z]"' | head -1 | cut -d'"' -f4)
     if [ -n "$reg" ]; then echo "yes|$reg|$(dns_type "$1" www.tiktok.com)";
-    elif [ "$(code_of "$r")" = "000" ] || [ -z "$(code_of "$r")" ]; then echo "bad|--|--";
+    elif [ "$(code_of "$r")" = "403" ]; then echo "blocked|--|--";
+    elif [ "$(code_of "$r")" = "000" ] || [ -z "$(code_of "$r")" ]; then echo "$(fail_st "$1")|--|--";
     else echo "no|--|--"; fi
 }
 probe_disney() {
-    local eff reg
-    eff=$(curl -"$1" -sL -o /dev/null --max-time 10 -A "$UA" -w '%{url_effective}' 'https://www.disneyplus.com/' 2>/dev/null)
+    # 地区取响应头 physical-location（边缘按出口 IP 判定），meta locale 兜底
+    local r code eff reg
+    r=$(curl -"$1" -sL -i --max-time 10 -A "$UA" -H 'accept-language: en-US,en;q=0.9' \
+        -w '\n%{http_code}|%{url_effective}' 'https://www.disneyplus.com/' 2>/dev/null)
+    code=$(printf '%s' "$r" | tail -n 1 | cut -d'|' -f1)
+    eff=$(printf '%s' "$r" | tail -n 1 | cut -d'|' -f2)
+    reg=$(printf '%s' "$r" | grep -ioE '^physical-location: ?[A-Z][A-Z]' | head -1 | grep -oE '[A-Z][A-Z]$')
+    [ -z "$reg" ] && reg=$(printf '%s' "$r" | grep -oE 'name="locale" content="[a-z]{2}-[a-z][a-z]"' | head -1 | grep -oE '[a-z][a-z]"$' | tr -d '"' | tr 'a-z' 'A-Z')
     case "$eff" in
-        *unavailable*) echo "no|--|--"; return ;;
-        *preview*) echo "pending|--|$(dns_type "$1" www.disneyplus.com)"; return ;;
-        "") echo "bad|--|--"; return ;;
+        *unavailable*) echo "blocked|--|--"; return ;;
+        *preview*) echo "pending|${reg:---}|$(dns_type "$1" www.disneyplus.com)"; return ;;
     esac
-    reg=$(printf '%s' "$eff" | grep -oE '/[a-z]{2}(-[a-z]{2})?/' | head -1 | tr -d '/' | cut -d- -f1 | tr 'a-z' 'A-Z')
-    [ -z "$reg" ] && reg=$(curl -"$1" -sL --max-time 10 -A "$UA" 'https://www.disneyplus.com/' 2>/dev/null | grep -oE '"locale":"[a-z]{2}-[A-Z][A-Z]"' | head -1 | grep -oE '[A-Z][A-Z]"$' | tr -d '"')
-    echo "yes|${reg:---}|$(dns_type "$1" www.disneyplus.com)"
+    if [ "$code" = "403" ]; then echo "blocked|--|--";
+    elif [ "$code" = "200" ]; then echo "yes|${reg:---}|$(dns_type "$1" www.disneyplus.com)";
+    elif [ "$code" = "000" ] || [ -z "$code" ]; then echo "$(fail_st "$1")|--|--";
+    else echo "no|${reg:---}|--"; fi
 }
 probe_netflix() {
     local r1 r2 reg o1 o2
@@ -214,7 +224,8 @@ probe_netflix() {
     reg=$(body_of "$r1" | sed -n 's/.*"id":"\([A-Z][A-Z]\)","countryName".*/\1/p' | head -1)
     [ -z "$reg" ] && reg=$(body_of "$r2" | sed -n 's/.*"id":"\([A-Z][A-Z]\)","countryName".*/\1/p' | head -1)
     o1=$(body_of "$r1" | grep -c 'Oh no!'); o2=$(body_of "$r2" | grep -c 'Oh no!')
-    if [ -z "$(body_of "$r1")" ] && [ -z "$(body_of "$r2")" ]; then echo "bad|--|--";
+    if [ -z "$(body_of "$r1")" ] && [ -z "$(body_of "$r2")" ]; then echo "$(fail_st "$1")|--|--";
+    elif [ "$(code_of "$r1")" = "403" ] && [ "$(code_of "$r2")" = "403" ]; then echo "blocked|--|--";
     elif [ "$o1" -gt 0 ] && [ "$o2" -gt 0 ]; then echo "org|${reg:---}|$(dns_type "$1" www.netflix.com)";
     elif [ "$o1" -eq 0 ] || [ "$o2" -eq 0 ]; then echo "yes|${reg:---}|$(dns_type "$1" www.netflix.com)";
     else echo "no|${reg:---}|--"; fi
@@ -224,16 +235,21 @@ probe_amazon() {
     reg=$(body_of "$r" | grep -oE '"currentTerritory": ?"[A-Z][A-Z]"' | head -1 | grep -oE '[A-Z][A-Z]"$' | tr -d '"')
     [ -z "$reg" ] && reg=$(body_of "$r" | grep -oE 'lang="[a-z]{2}-[a-z][a-z]"' | head -1 | grep -oE '[a-z][a-z]"$' | tr -d '"' | tr 'a-z' 'A-Z')
     if [ -n "$reg" ]; then echo "yes|$reg|$(dns_type "$1" www.primevideo.com)";
-    elif [ -z "$(body_of "$r")" ]; then echo "bad|--|--"; else echo "no|--|--"; fi
+    elif [ "$(code_of "$r")" = "403" ]; then echo "blocked|--|--";
+    elif [ -z "$(body_of "$r")" ]; then echo "$(fail_st "$1")|--|--"; else echo "no|--|--"; fi
 }
 probe_hbo() {
-    local r reg code; r=$(http_get "$1" 'https://www.max.com/')
+    # 地区在响应头 Set-Cookie 的 countryCode= 里，必须带 -i 把头一起拿
+    local r reg code
+    r=$(curl -"$1" -sL -i --max-time 10 -A "$UA" -H 'accept-language: en-US,en;q=0.9' \
+        -w '\n%{http_code}' 'https://www.max.com/' 2>/dev/null)
     code=$(code_of "$r")
-    reg=$(body_of "$r" | grep -oE 'countryCode=[A-Z][A-Z]' | head -1 | cut -d= -f2)
-    case "$(body_of "$r")" in *geo-availability*) echo "no|${reg:---}|--"; return;; esac
+    reg=$(printf '%s' "$r" | grep -oE 'countryCode=[A-Z][A-Z]' | head -1 | cut -d= -f2)
+    [ -z "$reg" ] && reg=$(printf '%s' "$r" | grep -oE '"country":"[a-z][a-z]"' | head -1 | cut -d'"' -f4 | tr 'a-z' 'A-Z')
+    case "$r" in *geo-availability*) echo "blocked|--|--"; return;; esac
     if [ "$code" = "200" ]; then echo "yes|${reg:---}|$(dns_type "$1" www.max.com)";
-    elif [ "$code" = "403" ] || [ "$code" = "451" ]; then echo "no|${reg:---}|--";
-    elif [ "$code" = "000" ] || [ -z "$code" ]; then echo "bad|--|--";
+    elif [ "$code" = "403" ] || [ "$code" = "451" ]; then echo "blocked|--|--";
+    elif [ "$code" = "000" ] || [ -z "$code" ]; then echo "$(fail_st "$1")|--|--";
     else echo "no|${reg:---}|--"; fi
 }
 probe_iqiyi() {
@@ -241,7 +257,7 @@ probe_iqiyi() {
     hdrs=$(curl -"$1" -sSL -D - -o /dev/null --max-time 10 -A "$UA" 'https://www.iq.com/' 2>/dev/null)
     reg=$(printf '%s' "$hdrs" | grep -oE 'mod=[a-z]+' | head -1 | cut -d= -f2 | tr 'a-z' 'A-Z')
     [ "$reg" = "NTW" ] && reg="TW"
-    if [ -n "$reg" ]; then echo "yes|$reg|$(dns_type "$1" www.iq.com)"; else echo "bad|--|--"; fi
+    if [ -n "$reg" ]; then echo "yes|$reg|$(dns_type "$1" www.iq.com)"; else echo "$(fail_st "$1")|--|--"; fi
 }
 probe_chatgpt() {
     local a b cc web=0 app=0
@@ -250,7 +266,7 @@ probe_chatgpt() {
     cc=$(trace_loc "$1" chatgpt.com)
     case "$a" in *unsupported_country*) app=1;; esac
     case "$b" in *VPN*|*unsupported*) web=1;; esac
-    if [ -z "$a" ] && [ -z "$b" ]; then echo "bad|${cc:---}|--";
+    if [ -z "$a" ] && [ -z "$b" ]; then echo "$(fail_st "$1")|${cc:---}|--";
     elif [ "$cc" = "CN" ]; then echo "cn|CN|--";
     elif [ "$app" -eq 1 ] && [ "$web" -eq 1 ]; then echo "no|${cc:---}|--";
     elif [ "$app" -eq 1 ] || [ "$web" -eq 1 ]; then echo "limited|${cc:---}|$(dns_type "$1" chatgpt.com)";
@@ -267,13 +283,13 @@ probe_claude() {
     else case "$eff" in *app-unavailable-in-region*) echo "no|${cc:---}|--"; return;; esac
         case "$code" in
             200|400|401|405) echo "yes|${cc:---}|$(dns_type "$1" claude.ai)" ;;
-            403) echo "no|${cc:---}|--" ;;
+            403) echo "blocked|${cc:---}|--" ;;
             429) echo "limited|${cc:---}|$(dns_type "$1" claude.ai)" ;;
-            *) echo "bad|${cc:---}|--" ;;
+            *) echo "$(fail_st "$1")|${cc:---}|--" ;;
         esac
     fi
 }
-probe_gemini() {
+probe_gemini() { # 地区 CN→中国；非 CN 但服务不可用→未解锁（不写屏蔽/中国）
     local eff code a3 reg=""
     eff=$(curl -"$1" -sL --max-time 10 -A "$UA" -H 'accept-language: en-US' \
         -b 'CONSENT=YES+cb.20220301-11-p0.en+FX+700' \
@@ -292,7 +308,7 @@ probe_gemini() {
     elif [ "$code" = "200" ]; then echo "yes|${reg:---}|$(dns_type "$1" gemini.google.com)";
     elif [ "$code" = "403" ] || [ "$code" = "451" ]; then echo "no|${reg:---}|--";
     elif [ "$code" = "429" ]; then echo "limited|${reg:---}|--";
-    else echo "bad|${reg:---}|--"; fi
+    else echo "$(fail_st "$1")|${reg:---}|--"; fi
 }
 probe_metaai() { # stack meta_region
     local r code allowed cc="$2"
@@ -308,8 +324,8 @@ probe_metaai() { # stack meta_region
         if [ "$allowed" = "true" ] || [ "$code" = "200" ]; then
             echo "yes|${cc:---}|$(dns_type "$1" www.meta.ai)"
         elif [ "$code" = "429" ]; then echo "limited|${cc:---}|--"
-        elif [ "$code" = "403" ] || [ "$code" = "451" ]; then echo "no|${cc:---}|--"
-        else echo "bad|${cc:---}|--"; fi
+        elif [ "$code" = "403" ] || [ "$code" = "451" ]; then echo "blocked|${cc:---}|--"
+        else echo "$(fail_st "$1")|${cc:---}|--"; fi
     fi
 }
 probe_grok() {
@@ -320,32 +336,51 @@ probe_grok() {
     elif blocked_cc "$cc"; then echo "no|$cc|--";
     else case "$code" in
         200|400|401) echo "yes|${cc:---}|$(dns_type "$1" grok.com)" ;;
-        403) echo "no|${cc:---}|--" ;;
+        403) echo "blocked|${cc:---}|--" ;;
         429) echo "limited|${cc:---}|$(dns_type "$1" grok.com)" ;;
-        *) echo "bad|${cc:---}|--" ;;
+        *) echo "$(fail_st "$1")|${cc:---}|--" ;;
     esac; fi
 }
 probe_reddit() {
-    local r code reg
-    r=$(http_get "$1" 'https://www.reddit.com/svc/shreddit/reddit-chat')
+    # 403=屏蔽（机房 IP 被拦），429=受约束；v6 时 www 无 AAAA，钉 dualstack 的 AAAA 直连
+    local r code reg extra=""
+    if [ "$1" = "6" ]; then
+        local dip; dip=$(doh_ips 6 dualstack.reddit.map.fastly.net | head -1)
+        if [ -n "$dip" ]; then extra="--resolve www.reddit.com:443:[${dip}]";
+        else echo "noipv6|--|--"; return; fi
+    fi
+    r=$(http_get "$1" 'https://www.reddit.com/svc/shreddit/reddit-chat' $extra)
     code=$(code_of "$r")
     reg=$(body_of "$r" | grep -oE 'country="[A-Z][A-Z]"' | head -1 | cut -d'"' -f2)
     case "$code" in
         200) echo "yes|${reg:---}|$(dns_type "$1" www.reddit.com)" ;;
-        403) echo "limited|${reg:---}|--" ;;
+        403) echo "blocked|--|--" ;;
         429) echo "limited|${reg:---}|--" ;;
-        *) echo "bad|${reg:---}|--" ;;
+        000|"") echo "$(fail_st "$1")|--|--" ;;
+        *) echo "bad|--|--" ;;
     esac
 }
 probe_wikipedia() {
-    local code
-    code=$(curl -"$1" -sL -o /dev/null --max-time 10 -A "$UA" -w '%{http_code}' 'https://zh.wikipedia.org/' 2>/dev/null)
-    case "$code" in
-        200) echo "yes|--|$(dns_type "$1" zh.wikipedia.org)" ;;
-        403|451) echo "no|--|--" ;;
-        429) echo "limited|--|--" ;;
-        *) echo "bad|--|--" ;;
-    esac
+    # 地区取 Set-Cookie 的 GeoIP；编辑页被封（403/Banned）但首页能开=只读，首页也 403=屏蔽
+    local r code reg home
+    r=$(curl -"$1" -sL -i --max-time 10 -A "$UA" -H 'accept-language: zh-CN,zh;q=0.9' \
+        -w '\n%{http_code}' 'https://zh.wikipedia.org/w/index.php?title=Wikipedia:%E6%B2%99%E7%9B%92&action=edit' 2>/dev/null)
+    code=$(code_of "$r")
+    reg=$(printf '%s' "$r" | grep -ioE 'GeoIP=[A-Za-z][A-Za-z]' | head -1 | cut -d= -f2 | tr 'a-z' 'A-Z')
+    [ "$reg" = "XX" ] && reg=""
+    if [ "$code" = "000" ] || [ -z "$code" ]; then echo "$(fail_st "$1")|${reg:---}|--"; return; fi
+    if [ "$code" = "403" ] || { [ "$code" = "200" ] && printf '%s' "$r" | grep -qi 'Banned'; }; then
+        home=$(curl -"$1" -sL -i --max-time 10 -A "$UA" -o /dev/null -D - -w '\n%{http_code}' 'https://zh.wikipedia.org/' 2>/dev/null)
+        [ -z "$reg" ] && reg=$(printf '%s' "$home" | grep -ioE 'GeoIP=[A-Za-z][A-Za-z]' | head -1 | cut -d= -f2 | tr 'a-z' 'A-Z')
+        [ "$reg" = "XX" ] && reg=""
+        case "$(code_of "$home")" in
+            200) echo "readonly|${reg:---}|$(dns_type "$1" zh.wikipedia.org)" ;;
+            403) echo "blocked|${reg:---}|--" ;;
+            *) echo "bad|${reg:---}|--" ;;
+        esac
+    elif [ "$code" = "200" ]; then echo "yes|${reg:---}|$(dns_type "$1" zh.wikipedia.org)";
+    elif [ "$code" = "429" ]; then echo "limited|${reg:---}|--";
+    else echo "bad|${reg:---}|--"; fi
 }
 
 # 色块单元格：底色只包文字+两侧各一空格（照 xykt 近景），块外空格补齐到显示宽 8 对齐列宽
@@ -357,12 +392,15 @@ color_block() { # bg fg txt pad_each_side
         printf '%s%s%s' "$4" "$3" "$4"
     fi
 }
-# 状态色块：绿底白字解锁 / 橙底黑字受约束·仅自制·待上线 / 红底白字未解锁·送中 / 灰底白字失败
+# 状态色块：绿底白字解锁 / 橙底黑字受约束·仅自制·待支持·只读·无IPv6 / 红底白字未解锁·屏蔽·中国 / 灰底白字失败
 status_cell() {
     case "$1" in
         yes)     color_block 42  37 ' 解锁 ' ' ' ;;
         limited) color_block 43  30 ' 受约束 ' '' ;;
-        pending) color_block 43  30 ' 待上线 ' '' ;;
+        pending) color_block 43  30 ' 待支持 ' '' ;;
+        readonly) color_block 43 30 ' 只读 ' ' ' ;;
+        noipv6)  color_block 43  30 '无IPv6' '' ;;
+        blocked) color_block 41  37 ' 屏蔽 ' ' ' ;;
         org)     color_block 43  30 ' 仅自制 ' '' ;;
         no)      color_block 41  37 ' 未解锁 ' '' ;;
         cn)      color_block 41  37 ' 中国 ' ' ' ;;
@@ -425,7 +463,7 @@ print_unlock_grid() { # stack google_region meta_region
     local yt_st yt_ty
     if [ "$greg" = "CN" ]; then yt_st="cn"; yt_ty="--";
     elif [ -n "$greg" ]; then yt_st="yes"; yt_ty=$(dns_type "$stack" www.youtube.com);
-    else yt_st="bad"; yt_ty="--"; fi
+    else yt_st=$(fail_st "$stack"); yt_ty="--"; fi
     print_grid_row \
         "TikTok|$(cat "$tmpd/tiktok")" \
         "Disney+|$(cat "$tmpd/disney")" \
