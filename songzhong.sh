@@ -208,20 +208,29 @@ fail_st() { if [ "$1" = "6" ]; then echo noipv6; else echo bad; fi; }
 
 probe_tiktok() {
     has_aaaa "$1" www.tiktok.com || { echo "noipv6|--|--"; return; }
-    local r reg
-    r=$(curl -"$1" -sL --max-time 10 -A "$UA" 'https://www.tiktok.com/' 2>/dev/null)
+    local r reg rc=0 first
+    # 地区值不止两字母国家码（UUU-HK 实测 "ALISG"），取页面最后一个
+    # "region":"..." 的完整值，与 xykt 贪婪提取同口径
+    tt_region() { printf '%s' "$1" | tr '\n' ' ' \
+        | sed -n 's/.*"region":"\([A-Za-z0-9_-]*\)".*/\1/p'; }
+    r=$(curl -"$1" -sL --max-time 10 -A "$UA" 'https://www.tiktok.com/' 2>/dev/null) || rc=$?
+    if [ "$1" = "6" ] && [ "$rc" -eq 6 ]; then echo "noipv6|--|--"; return; fi
+    first="$r"
     case "$r" in *"Please wait..."*)
         r=$(curl -"$1" -sL --max-time 10 -A "$UA" 'https://www.tiktok.com/explore' 2>/dev/null) ;;
     esac
-    reg=$(printf '%s' "$r" | tr '\n' ' ' | grep -o '"region":"[A-Z][A-Z]"' | head -1 | cut -d'"' -f4)
+    reg=$(tt_region "$r")
     if [ -n "$reg" ]; then echo "yes|$reg|$(dns_type "$1" tiktok.com)"; return; fi
-    # 二次 gzip 请求能取到地区 = 机房 IP 档
-    r=$(curl -"$1" -sL --max-time 10 -A "$UA" -H 'Accept-Encoding: gzip' -H 'Accept-Language: en' \
-        'https://www.tiktok.com' 2>/dev/null | gunzip 2>/dev/null)
-    reg=$(printf '%s' "$r" | tr '\n' ' ' | grep -o '"region":"[A-Z][A-Z]"' | head -1 | cut -d'"' -f4)
+    # 二次 gzip 请求能取到地区 = 机房 IP 档；首抓 Please wait 时改抓 /explore
+    local tt_url='https://www.tiktok.com'
+    case "$first" in *"Please wait..."*) tt_url='https://www.tiktok.com/explore' ;; esac
+    r=$(curl -"$1" -sL --max-time 10 -A "$UA" \
+        -H 'Accept: text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.9' \
+        -H 'Accept-Encoding: gzip' -H 'Accept-Language: en' \
+        "$tt_url" 2>/dev/null | gunzip 2>/dev/null)
+    reg=$(tt_region "$r")
     if [ -n "$reg" ]; then echo "idc|$reg|$(dns_type "$1" tiktok.com)";
-    elif [ -z "$r" ]; then echo "$(fail_st "$1")|--|--";
-    else echo "bad|--|--"; fi
+    else echo "$(fail_st "$1")|--|--"; fi
 }
 probe_disney() {
     has_aaaa "$1" disney.api.edge.bamgrid.com || { echo "noipv6|--|--"; return; }
