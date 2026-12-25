@@ -1,6 +1,6 @@
 #!/bin/bash
 # 工具箱版本号：每次改动递增，菜单标题显示，用户可据此确认跑的是哪一版
-TOOLBOX_VERSION="v1.0.9"
+TOOLBOX_VERSION="v1.1.0"
 # ============================================================
 # VPS 一键工具箱
 # 1. 一键初始化你的VPS（全自动/单项可选）
@@ -11,7 +11,7 @@ TOOLBOX_VERSION="v1.0.9"
 # 6. NodeQuality（节点综合质量测试）
 # 7. 一键Snell（安装 Snell 代理）
 # 8. X-UI（安装 X-UI 面板）
-# 9. 一键检测送中（Google · Meta 对本机出口的地区判定）
+# 9. 一键检测送中（Google/Meta 判定 + 流媒体/AI 解锁网格）
 # 10. CF隧道升级（平滑升级 cloudflared，Docker/Compose/Systemd/OpenRC）
 # 11. SSH登录提醒（Telegram 实时监控 SSH 登录）
 # 12. VLESS Reality（sing-box Reality 节点一键管理）
@@ -415,7 +415,7 @@ while true; do
   echo "6. NodeQuality"
   echo "7. 一键Snell"
   echo "8. X-UI"
-  echo "9. 一键检测送中"
+  echo "9. 一键检测送中（流媒体/AI 解锁）"
   echo "10. CF隧道升级"
   echo "11. SSH登录提醒"
   echo "12. VLESS Reality"
