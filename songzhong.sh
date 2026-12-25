@@ -16,6 +16,10 @@ COOKIE='YSC=BiCUU3-5Gdk; CONSENT=YES+cb.20220301-11-p0.en+FX+700; GPS=1; VISITOR
 URL='https://www.youtube.com/premium'
 UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 
+# 颜色开关必须在主 shell 先定好：status_cell 等函数在 $(...) 子 shell 里执行，
+# 子 shell 的 stdout 是管道，[ -t 1 ] 恒假，现场判断会把色块全吞掉。
+if [ -z "$NO_COLOR" ] && { [ -t 1 ] || [ -n "$SZ_COLOR" ]; }; then SZ_COLOR=1; else SZ_COLOR=''; fi
+
 fetch_yt() {
     local stack="$1"; shift
     curl -"$stack" -sL --max-time 15 "$@" "$URL" -b "$COOKIE" -H "user-agent: $UA" 2>/dev/null
@@ -344,35 +348,39 @@ probe_wikipedia() {
     esac
 }
 
-# 状态色块：绿底解锁 / 橙底受约束 / 红底未解锁·送中 / 灰底失败
-status_cell() {
-    local st="$1" txt bg
-    case "$st" in
-        yes) txt="  解锁  "; bg='42' ;;
-        limited) txt=" 受约束 "; bg='43' ;;
-        pending) txt=" 待上线 "; bg='43' ;;
-        org) txt=" 仅自制 "; bg='43' ;;
-        no) txt=" 未解锁 "; bg='41' ;;
-        cn) txt="  送中  "; bg='41' ;;
-        *) txt="  失败  "; bg='100' ;;
-    esac
-    if [ -t 1 ] || [ -n "$SZ_COLOR" ]; then
-        printf '\033[%s;37m%s\033[0m' "$bg" "$txt"
+# 色块单元格：底色只包文字+两侧各一空格（照 xykt 近景），块外空格补齐到显示宽 8 对齐列宽
+# 中文按双宽计：2 字块宽 6、块外各 1 空格；3 字块宽 8、无块外空格
+color_block() { # bg fg txt pad_each_side
+    if [ -n "$SZ_COLOR" ]; then
+        printf '%s\033[%s;%sm%s\033[0m%s' "$4" "$1" "$2" "$3" "$4"
     else
-        printf '%s' "$txt"
+        printf '%s%s%s' "$4" "$3" "$4"
     fi
 }
-center_cell() { # 文本居中到显示宽 8（中文按双宽计，调用方传已算好的填充）
-    printf '%s' "$1"
-}
-region_cell() {
-    local r="$1"
-    if [ "$r" = "--" ] || [ -z "$r" ]; then printf '   --   '; else printf '  [%s]  ' "$r"; fi
-}
-type_cell() {
+# 状态色块：绿底白字解锁 / 橙底黑字受约束·仅自制·待上线 / 红底白字未解锁·送中 / 灰底白字失败
+status_cell() {
     case "$1" in
-        原生) printf '  原生  ' ;;
-        DNS改写) printf 'DNS改写 ' ;;
+        yes)     color_block 42  37 ' 解锁 ' ' ' ;;
+        limited) color_block 43  30 ' 受约束 ' '' ;;
+        pending) color_block 43  30 ' 待上线 ' '' ;;
+        org)     color_block 43  30 ' 仅自制 ' '' ;;
+        no)      color_block 41  37 ' 未解锁 ' '' ;;
+        cn)      color_block 41  37 ' 中国 ' ' ' ;;
+        *)       color_block 100 37 ' 失败 ' ' ' ;;
+    esac
+}
+region_cell() { # 地区保持绿字无底色
+    local r="$1"
+    if [ "$r" = "--" ] || [ -z "$r" ]; then printf '   --   ';
+    elif [ -n "$SZ_COLOR" ]; then printf '  \033[32m[%s]\033[0m  ' "$r";
+    else printf '  [%s]  ' "$r"; fi
+}
+type_cell() { # 方式：原生绿底白字 / DNS改写橙底黑字 / -- 无底色
+    case "$1" in
+        原生) color_block 42 37 ' 原生 ' ' ' ;;
+        DNS改写) # 显示宽 7，底色包满、右侧补 1 空格对齐
+            if [ -n "$SZ_COLOR" ]; then printf '\033[43;30mDNS改写\033[0m ';
+            else printf 'DNS改写 '; fi ;;
         *) printf '   --   ' ;;
     esac
 }
@@ -384,7 +392,7 @@ print_grid_row() { # entries: Name|status|region|type ...
         st=$(printf '%s' "$e" | cut -d'|' -f2)
         reg=$(printf '%s' "$e" | cut -d'|' -f3)
         ty=$(printf '%s' "$e" | cut -d'|' -f4)
-        if [ -t 1 ] || [ -n "$SZ_COLOR" ]; then
+        if [ -n "$SZ_COLOR" ]; then
             names="$names$(printf '  \033[36;3m%-10s\033[0m' "$name")"
         else
             names="$names$(printf '  %-10s' "$name")"
@@ -440,7 +448,7 @@ print_unlock_grid() { # stack google_region meta_region
 check_stack() {
     local stack="$1" label="$2" ip="$3"
     local C_G="" C_Y="" C_R="" C_N=""
-    if [ -t 1 ]; then C_G=$'[32m'; C_Y=$'[33m'; C_R=$'[31m'; C_N=$'[0m'; fi
+    if [ -n "$SZ_COLOR" ]; then C_G=$'[32m'; C_Y=$'[33m'; C_R=$'[31m'; C_N=$'[0m'; fi
     echo
     printf '    [%s]     %s
 ' "$label" "$(mask_ip "$ip")"
@@ -460,7 +468,7 @@ check_stack() {
     if [ "$g_total" -eq 0 ]; then
         g_verdict="无法判定（YouTube/Play 均未取到）"; g_color="$C_Y"
     elif [ "$expected" = "CN" ]; then
-        g_verdict="送中（CN）· ${g_ok}/${g_total} 一致"; g_color="$C_R"
+        g_verdict="中国（CN）· ${g_ok}/${g_total} 一致"; g_color="$C_R"
     elif [ "$g_ok" -eq "$g_total" ]; then
         g_verdict="正常（${expected}）· ${g_ok}/${g_total} 一致"; g_color="$C_G"
     else
