@@ -520,7 +520,7 @@ status_cell() {
         captcha) color_block 43  30 ' 需验证 ' ;;
         noprem)  color_block 41  37 ' 禁会员 ' ;;
         cn)      color_block 41  37 '  中国  ' ;;
-        *)       color_block 100 37 '  失败  ' ;;
+        *)       color_block 41  37 '  失败  ' ;;
     esac
 }
 region_cell() { # 绿字 [US] 居中宽 8
