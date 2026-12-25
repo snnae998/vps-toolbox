@@ -1,6 +1,6 @@
 #!/bin/bash
 # 工具箱版本号：每次改动递增，菜单标题显示，用户可据此确认跑的是哪一版
-TOOLBOX_VERSION="v1.1.0"
+TOOLBOX_VERSION="v1.1.1"
 # ============================================================
 # VPS 一键工具箱
 # 1. 一键初始化你的VPS（全自动/单项可选）
@@ -415,7 +415,7 @@ while true; do
   echo "6. NodeQuality"
   echo "7. 一键Snell"
   echo "8. X-UI"
-  echo "9. 一键检测送中（流媒体/AI 解锁）"
+  echo "9. 出口地区判定（流媒体/AI 解锁）"
   echo "10. CF隧道升级"
   echo "11. SSH登录提醒"
   echo "12. VLESS Reality"
